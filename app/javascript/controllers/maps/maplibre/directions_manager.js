@@ -55,7 +55,7 @@ export class DirectionsManager {
     this.voiceOn = (() => {
       try {
         return localStorage.getItem("dawarichNavVoice") !== "off"
-      } catch (e) {
+      } catch (_e) {
         return true
       }
     })()
@@ -124,9 +124,13 @@ export class DirectionsManager {
     this.start = null
     this.end = null
     this.waypoints = []
-    this.wpMarkers.forEach((m) => m.remove())
+    this.wpMarkers.forEach((m) => {
+      m.remove()
+    })
     this.wpMarkers = []
-    this.markers.forEach((m) => m.remove())
+    this.markers.forEach((m) => {
+      m.remove()
+    })
     this.markers = []
     this.userMarker = null
     this.endMarker = null
@@ -205,7 +209,7 @@ export class DirectionsManager {
       const data = await res.json()
       if (request !== this._request) return
       this.renderTransit(data)
-    } catch (e) {
+    } catch (_e) {
       if (request !== this._request) return
       this.setStatus("Public transport unavailable")
     }
@@ -246,7 +250,7 @@ export class DirectionsManager {
             : `<span style="background:${this.modeColor(l)};color:#fff;border-radius:5px;padding:1px 6px;font-size:.72rem;font-weight:700">${this.modeIcon(l.mode)} ${this.esc(l.line || "")}</span>`,
         )
         .join(' <span style="opacity:.35">›</span> ')
-      li.innerHTML = `<div style="font-weight:700;font-size:.9rem">${this.fmtClock(it.start_time)}–${this.fmtClock(it.end_time)} · ${dur} min${it.transfers ? " · " + it.transfers + " chg" : ""}</div>
+      li.innerHTML = `<div style="font-weight:700;font-size:.9rem">${this.fmtClock(it.start_time)}–${this.fmtClock(it.end_time)} · ${dur} min${it.transfers ? ` · ${it.transfers} chg` : ""}</div>
         <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:5px;align-items:center">${chips}</div>`
       li.addEventListener("click", () => this.selectTransit(i))
       el.appendChild(li)
@@ -517,7 +521,9 @@ export class DirectionsManager {
   }
 
   _syncWpMarkers() {
-    this.wpMarkers.forEach((m) => m.remove())
+    this.wpMarkers.forEach((m) => {
+      m.remove()
+    })
     this.wpMarkers = []
     if (!this.map) return
     this.waypoints.forEach((w, i) => {
@@ -574,13 +580,11 @@ export class DirectionsManager {
       "#ef4444",
       "B",
     )
-    this.waypoints = s
-      .slice(1, -1)
-      .map((p) => ({
-        lat: Number(p[0]),
-        lon: Number(p[1]),
-        name: p[2] || "Stop",
-      }))
+    this.waypoints = s.slice(1, -1).map((p) => ({
+      lat: Number(p[0]),
+      lon: Number(p[1]),
+      name: p[2] || "Stop",
+    }))
     this._syncWpMarkers()
     this.showState("preview")
     this.computeRoute(true)
@@ -677,7 +681,7 @@ export class DirectionsManager {
   stopNav() {
     try {
       window.speechSynthesis?.cancel()
-    } catch (e) {
+    } catch (_e) {
       /* noop */
     }
     this.stopTracking()
@@ -820,7 +824,7 @@ export class DirectionsManager {
         before,
       )
       this.nav3d = true
-    } catch (e) {
+    } catch (_e) {
       /* basemap lacks building heights — pitch alone still reads as 3D */
     }
   }
@@ -1213,7 +1217,7 @@ export class DirectionsManager {
       const on = i === this.selectedRouteIdx
       const btn = document.createElement("button")
       btn.type = "button"
-      btn.textContent = `${i === 0 ? "Best" : "Alt " + i} · ${km} km · ${mins} min`
+      btn.textContent = `${i === 0 ? "Best" : `Alt ${i}`} · ${km} km · ${mins} min`
       btn.style.cssText = `border:1px solid ${on ? "#1a73e8" : "rgba(128,128,128,.4)"};color:${on ? "#fff" : "inherit"};background:${on ? "#1a73e8" : "transparent"};border-radius:999px;padding:5px 11px;font-size:.78rem;font-weight:600;cursor:pointer`
       btn.addEventListener("click", () => this.selectRoute(i))
       el.appendChild(btn)
@@ -1467,7 +1471,7 @@ export class DirectionsManager {
       u.rate = 1.05
       u.lang = "en-US"
       s.speak(u)
-    } catch (e) {
+    } catch (_e) {
       /* noop */
     }
   }
@@ -1476,13 +1480,13 @@ export class DirectionsManager {
     this.voiceOn = !this.voiceOn
     try {
       localStorage.setItem("dawarichNavVoice", this.voiceOn ? "on" : "off")
-    } catch (e) {
+    } catch (_e) {
       /* noop */
     }
     if (!this.voiceOn) {
       try {
         window.speechSynthesis?.cancel()
-      } catch (e) {
+      } catch (_e) {
         /* noop */
       }
     }
