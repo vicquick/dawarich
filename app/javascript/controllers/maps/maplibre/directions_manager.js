@@ -9,33 +9,39 @@ export class DirectionsManager {
     this.active = false
     this.start = null
     this.end = null
-    this.waypoints = []          // intermediate stops [{lat,lon,name}] (multi-stop)
-    this.wpMarkers = []          // map markers for the waypoints (numbered)
+    this.waypoints = [] // intermediate stops [{lat,lon,name}] (multi-stop)
+    this.wpMarkers = [] // map markers for the waypoints (numbered)
     this.costing = "pedestrian" // Walk by default
     this.markers = []
     this.boundClick = this.onMapClick.bind(this)
     // --- live navigation state ---
-    this.watchId = null          // navigator.geolocation.watchPosition handle
-    this.userMarker = null       // blue "you are here" puck (also the route origin)
-    this.manualStart = false     // user dragged the puck → stop GPS auto-follow
-    this.lastRouteFrom = null    // origin used for the last drawn route {lat,lon}
-    this.lastRouteAt = 0         // perf timestamp of the last route compute
+    this.watchId = null // navigator.geolocation.watchPosition handle
+    this.userMarker = null // blue "you are here" puck (also the route origin)
+    this.manualStart = false // user dragged the puck → stop GPS auto-follow
+    this.lastRouteFrom = null // origin used for the last drawn route {lat,lon}
+    this.lastRouteAt = 0 // perf timestamp of the last route compute
     this.recomputeTimer = null
     this.tracking = false
     this.boundPosition = this.onPosition.bind(this)
     // --- turn-by-turn guidance + 3D nav camera ---
-    this.routeCoords = []        // [[lon,lat], ...] full polyline
-    this.maneuvers = []          // [{instruction,type,begin_shape_index,...}]
-    this.maneuverMarker = null   // highlight at the next turn
-    this.userPanned = false      // user dragged the map → pause follow-cam
+    this.routeCoords = [] // [[lon,lat], ...] full polyline
+    this.maneuvers = [] // [{instruction,type,begin_shape_index,...}]
+    this.maneuverMarker = null // highlight at the next turn
+    this.userPanned = false // user dragged the map → pause follow-cam
     this.nav3d = false
-    this.flatView = false        // 2D/3D toggle during nav
+    this.flatView = false // 2D/3D toggle during nav
     this.destName = null
-    this.routes = []             // [Feature, ...] best first
+    this.routes = [] // [Feature, ...] best first
     this.selectedRouteIdx = 0
     this._rerouting = false
-    this.voiceOn = (() => { try { return localStorage.getItem("dawarichNavVoice") !== "off" } catch (e) { return true } })()
-    this._spoken = {}            // dedupe spoken cues, keyed by maneuver+phase
+    this.voiceOn = (() => {
+      try {
+        return localStorage.getItem("dawarichNavVoice") !== "off"
+      } catch (e) {
+        return true
+      }
+    })()
+    this._spoken = {} // dedupe spoken cues, keyed by maneuver+phase
     this.boundPanStart = () => {
       if (!this.tracking || this.manualStart) return
       this.userPanned = true
@@ -55,9 +61,9 @@ export class DirectionsManager {
   }
 
   // Recompute throttle: don't hammer Valhalla on every GPS tick.
-  static MOVE_THRESHOLD_M = 25      // ignore jitter below this
+  static MOVE_THRESHOLD_M = 25 // ignore jitter below this
   static RECOMPUTE_INTERVAL_MS = 4000
-  static RESUME_FOLLOW_MS = 12000   // auto-resume follow-cam after a manual pan
+  static RESUME_FOLLOW_MS = 12000 // auto-resume follow-cam after a manual pan
 
   get map() {
     return this.controller.map
@@ -114,7 +120,10 @@ export class DirectionsManager {
     this.selectedRouteIdx = 0
     this._rerouting = false
     const rc = document.getElementById("directions-routes")
-    if (rc) { rc.style.display = "none"; rc.innerHTML = "" }
+    if (rc) {
+      rc.style.display = "none"
+      rc.innerHTML = ""
+    }
     this.removeRoute()
     this.setStatus("Click the map to set a start point.")
     this.setSummary("")
@@ -124,7 +133,10 @@ export class DirectionsManager {
   setCosting(value) {
     this.costing = value
     this.renderRideLinks() // show/hide Uber+Bolt as the mode changes
-    if (value === "transit") { this.computeTransit(); return }
+    if (value === "transit") {
+      this.computeTransit()
+      return
+    }
     // Switching back to a road mode: restore the road preview UI.
     if (!this.tracking) {
       const pa = document.getElementById("directions-preview-actions")
@@ -140,16 +152,26 @@ export class DirectionsManager {
     this.removeRoute()
     // Transit has no turn-by-turn Start / ride hand-off / driving alternates.
     ;["directions-preview-actions", "directions-routes"].forEach((id) => {
-      const e = document.getElementById(id); if (e) e.style.display = "none"
+      const e = document.getElementById(id)
+      if (e) e.style.display = "none"
     })
     try {
-      const res = await fetch(`/api/v1/transit?api_key=${encodeURIComponent(this.apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: this.start, to: this.end }),
-      })
-      if (res.status === 503 || res.status === 404) { this.setStatus("Public transport — not available yet"); return }
-      if (!res.ok) { this.setStatus("No transit route"); return }
+      const res = await fetch(
+        `/api/v1/transit?api_key=${encodeURIComponent(this.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ from: this.start, to: this.end }),
+        },
+      )
+      if (res.status === 503 || res.status === 404) {
+        this.setStatus("Public transport — not available yet")
+        return
+      }
+      if (!res.ok) {
+        this.setStatus("No transit route")
+        return
+      }
       this.renderTransit(await res.json())
     } catch (e) {
       this.setStatus("Public transport unavailable")
@@ -158,7 +180,11 @@ export class DirectionsManager {
 
   renderTransit(data) {
     this.transitItins = data.itineraries || []
-    if (!this.transitItins.length) { this.setStatus("No transit route found"); this.setTurns([]); return }
+    if (!this.transitItins.length) {
+      this.setStatus("No transit route found")
+      this.setTurns([])
+      return
+    }
     this.setStatus("")
     this.setSummary(this.transitSummary(this.transitItins[0]))
     this.selTransit = 0
@@ -180,11 +206,13 @@ export class DirectionsManager {
       const li = document.createElement("li")
       li.style.cssText = `padding:10px 6px;border-bottom:1px solid rgba(128,128,128,.15);cursor:pointer;border-radius:8px;${i === this.selTransit ? "background:rgba(26,115,232,.10)" : ""}`
       const dur = Math.round((it.duration_s ?? 0) / 60)
-      const chips = it.legs.map((l) =>
-        l.mode === "WALK"
-          ? `<span style="opacity:.6">🚶${l.duration_s ? Math.round(l.duration_s / 60) : ""}</span>`
-          : `<span style="background:${this.modeColor(l)};color:#fff;border-radius:5px;padding:1px 6px;font-size:.72rem;font-weight:700">${this.modeIcon(l.mode)} ${this.esc(l.line || "")}</span>`
-      ).join(' <span style="opacity:.35">›</span> ')
+      const chips = it.legs
+        .map((l) =>
+          l.mode === "WALK"
+            ? `<span style="opacity:.6">🚶${l.duration_s ? Math.round(l.duration_s / 60) : ""}</span>`
+            : `<span style="background:${this.modeColor(l)};color:#fff;border-radius:5px;padding:1px 6px;font-size:.72rem;font-weight:700">${this.modeIcon(l.mode)} ${this.esc(l.line || "")}</span>`,
+        )
+        .join(' <span style="opacity:.35">›</span> ')
       li.innerHTML = `<div style="font-weight:700;font-size:.9rem">${this.fmtClock(it.start_time)}–${this.fmtClock(it.end_time)} · ${dur} min${it.transfers ? " · " + it.transfers + " chg" : ""}</div>
         <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:5px;align-items:center">${chips}</div>`
       li.addEventListener("click", () => this.selectTransit(i))
@@ -203,47 +231,105 @@ export class DirectionsManager {
   // Draw an itinerary: transit legs solid + coloured, walk legs dashed grey.
   drawTransit(it) {
     this.removeRoute()
-    const feats = (it.legs || []).filter((l) => l.geometry && l.geometry.length > 1).map((l) => ({
-      type: "Feature",
-      properties: { walk: l.mode === "WALK", color: l.mode === "WALK" ? "#9aa0a6" : this.modeColor(l) },
-      geometry: { type: "LineString", coordinates: l.geometry },
-    }))
+    const feats = (it.legs || [])
+      .filter((l) => l.geometry && l.geometry.length > 1)
+      .map((l) => ({
+        type: "Feature",
+        properties: {
+          walk: l.mode === "WALK",
+          color: l.mode === "WALK" ? "#9aa0a6" : this.modeColor(l),
+        },
+        geometry: { type: "LineString", coordinates: l.geometry },
+      }))
     if (!feats.length) return
-    if (this.map.setPitch) { this.map.setPitch(0); this.map.setBearing(0) }
-    this.map.addSource("directions-route", { type: "geojson", data: { type: "FeatureCollection", features: feats } })
+    if (this.map.setPitch) {
+      this.map.setPitch(0)
+      this.map.setBearing(0)
+    }
+    this.map.addSource("directions-route", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: feats },
+    })
     // transit legs (solid, coloured) — reuse the -line id so removeRoute cleans it
     this.map.addLayer({
-      id: "directions-route-line", type: "line", source: "directions-route",
+      id: "directions-route-line",
+      type: "line",
+      source: "directions-route",
       filter: ["!", ["get", "walk"]],
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": ["get", "color"], "line-width": 5 },
     })
     // walk legs (dashed grey) — reuse the -casing id
     this.map.addLayer({
-      id: "directions-route-casing", type: "line", source: "directions-route",
+      id: "directions-route-casing",
+      type: "line",
+      source: "directions-route",
       filter: ["get", "walk"],
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#9aa0a6", "line-width": 4, "line-dasharray": [1, 1.6] },
+      paint: {
+        "line-color": "#9aa0a6",
+        "line-width": 4,
+        "line-dasharray": [1, 1.6],
+      },
     })
     this.fitRoute(feats.flatMap((f) => f.geometry.coordinates))
   }
 
   esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
+    return String(s).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    )
   }
 
   fmtClock(ms) {
     if (!ms) return "--:--"
-    try { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) } catch (_) { return "--:--" }
+    try {
+      return new Date(ms).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    } catch (_) {
+      return "--:--"
+    }
   }
 
   modeColor(l) {
     if (l.color) return l.color
-    return { RAIL: "#8e24aa", SUBWAY: "#3949ab", TRAM: "#00897b", BUS: "#fb8c00", FERRY: "#039be5", COACH: "#6d4c41", FUNICULAR: "#00897b", CABLE_CAR: "#00897b" }[l.mode] || "#1a73e8"
+    return (
+      {
+        RAIL: "#8e24aa",
+        SUBWAY: "#3949ab",
+        TRAM: "#00897b",
+        BUS: "#fb8c00",
+        FERRY: "#039be5",
+        COACH: "#6d4c41",
+        FUNICULAR: "#00897b",
+        CABLE_CAR: "#00897b",
+      }[l.mode] || "#1a73e8"
+    )
   }
 
   modeIcon(mode) {
-    return { RAIL: "🚆", SUBWAY: "Ⓤ", TRAM: "🚊", BUS: "🚌", FERRY: "⛴", COACH: "🚌", FUNICULAR: "🚞", CABLE_CAR: "🚠" }[mode] || "🚆"
+    return (
+      {
+        RAIL: "🚆",
+        SUBWAY: "Ⓤ",
+        TRAM: "🚊",
+        BUS: "🚌",
+        FERRY: "⛴",
+        COACH: "🚌",
+        FUNICULAR: "🚞",
+        CABLE_CAR: "🚠",
+      }[mode] || "🚆"
+    )
   }
 
   onMapClick(e) {
@@ -270,7 +356,9 @@ export class DirectionsManager {
     const el = document.createElement("div")
     el.style.cssText = `background:${color};color:#fff;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:bold 12px sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.4)`
     el.textContent = label
-    const marker = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(this.map)
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat(lngLat)
+      .addTo(this.map)
     this.markers.push(marker)
     return marker
   }
@@ -281,7 +369,12 @@ export class DirectionsManager {
     this.end = { lat: Number(lat), lon: Number(lon) }
     this.destName = name || this.destName
     if (this.endMarker) this.endMarker.setLngLat([this.end.lon, this.end.lat])
-    else this.endMarker = this.addMarker([this.end.lon, this.end.lat], "#ef4444", "B")
+    else
+      this.endMarker = this.addMarker(
+        [this.end.lon, this.end.lat],
+        "#ef4444",
+        "B",
+      )
     this.computeRoute(true)
     this.renderRideLinks()
     this._emitStops()
@@ -292,7 +385,8 @@ export class DirectionsManager {
     this.start = { lat: Number(lat), lon: Number(lon) }
     this.startName = name
     this.manualStart = true // a chosen start shouldn't be overwritten by GPS
-    if (this.userMarker) this.userMarker.setLngLat([this.start.lon, this.start.lat])
+    if (this.userMarker)
+      this.userMarker.setLngLat([this.start.lon, this.start.lat])
     else this.addUserMarker([this.start.lon, this.start.lat])
     this.computeRoute(true)
     this._emitStops()
@@ -303,17 +397,23 @@ export class DirectionsManager {
     this.manualStart = false
     this.startName = null
     this.start = await this.currentLocation()
-    if (this.userMarker) this.userMarker.setLngLat([this.start.lon, this.start.lat])
+    if (this.userMarker)
+      this.userMarker.setLngLat([this.start.lon, this.start.lat])
     this.computeRoute(true)
     this._emitStops()
   }
 
   swapEndpoints() {
     if (!this.start || !this.end) return
-    const s = this.start; this.start = this.end; this.end = s
-    const sn = this.startName; this.startName = this.destName; this.destName = sn
+    const s = this.start
+    this.start = this.end
+    this.end = s
+    const sn = this.startName
+    this.startName = this.destName
+    this.destName = sn
     this.manualStart = true
-    if (this.userMarker) this.userMarker.setLngLat([this.start.lon, this.start.lat])
+    if (this.userMarker)
+      this.userMarker.setLngLat([this.start.lon, this.start.lat])
     if (this.endMarker) this.endMarker.setLngLat([this.end.lon, this.end.lat])
     this.computeRoute(true)
     this.renderRideLinks()
@@ -323,33 +423,55 @@ export class DirectionsManager {
   // --- multi-stop waypoints ---
   // Ordered [start, ...waypoints, end] with only valid points — what we route.
   orderedStops() {
-    return [this.start, ...this.waypoints, this.end].filter((p) => p && p.lat != null && p.lon != null)
+    return [this.start, ...this.waypoints, this.end].filter(
+      (p) => p && p.lat != null && p.lon != null,
+    )
   }
 
   addStop(lat, lon, name) {
-    this.waypoints.push({ lat: Number(lat), lon: Number(lon), name: name || "Stop" })
-    this._syncWpMarkers(); this._emitStops()
+    this.waypoints.push({
+      lat: Number(lat),
+      lon: Number(lon),
+      name: name || "Stop",
+    })
+    this._syncWpMarkers()
+    this._emitStops()
     if (this.orderedStops().length >= 2) this.computeRoute(true)
   }
 
   setStop(i, lat, lon, name) {
     if (!this.waypoints[i]) return
-    this.waypoints[i] = { lat: Number(lat), lon: Number(lon), name: name || "Stop" }
-    this._syncWpMarkers(); this._emitStops(); this.computeRoute(true)
+    this.waypoints[i] = {
+      lat: Number(lat),
+      lon: Number(lon),
+      name: name || "Stop",
+    }
+    this._syncWpMarkers()
+    this._emitStops()
+    this.computeRoute(true)
   }
 
   removeStop(i) {
     if (!this.waypoints[i]) return
     this.waypoints.splice(i, 1)
-    this._syncWpMarkers(); this._emitStops()
+    this._syncWpMarkers()
+    this._emitStops()
     if (this.orderedStops().length >= 2) this.computeRoute(true)
   }
 
   moveStop(from, to) {
-    if (from === to || !this.waypoints[from] || to < 0 || to >= this.waypoints.length) return
+    if (
+      from === to ||
+      !this.waypoints[from] ||
+      to < 0 ||
+      to >= this.waypoints.length
+    )
+      return
     const [x] = this.waypoints.splice(from, 1)
     this.waypoints.splice(to, 0, x)
-    this._syncWpMarkers(); this._emitStops(); this.computeRoute(true)
+    this._syncWpMarkers()
+    this._emitStops()
+    this.computeRoute(true)
   }
 
   _syncWpMarkers() {
@@ -359,9 +481,14 @@ export class DirectionsManager {
     this.waypoints.forEach((w, i) => {
       if (w.lat == null) return
       const el = document.createElement("div")
-      el.style.cssText = "background:#f59e0b;color:#fff;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:bold 11px sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.4)"
+      el.style.cssText =
+        "background:#f59e0b;color:#fff;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:bold 11px sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.4)"
       el.textContent = String(i + 1)
-      this.wpMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([w.lon, w.lat]).addTo(this.map))
+      this.wpMarkers.push(
+        new maplibregl.Marker({ element: el })
+          .setLngLat([w.lon, w.lat])
+          .addTo(this.map),
+      )
     })
   }
 
@@ -369,26 +496,49 @@ export class DirectionsManager {
   routeShareData() {
     const stops = this.orderedStops()
     if (stops.length < 2) return null
-    const names = [this.startName, ...this.waypoints.map((w) => w.name), this.destName]
-    return { c: this.costing, s: stops.map((p, i) => [Number(p.lat.toFixed(5)), Number(p.lon.toFixed(5)), names[i] || ""]) }
+    const names = [
+      this.startName,
+      ...this.waypoints.map((w) => w.name),
+      this.destName,
+    ]
+    return {
+      c: this.costing,
+      s: stops.map((p, i) => [
+        Number(p.lat.toFixed(5)),
+        Number(p.lon.toFixed(5)),
+        names[i] || "",
+      ]),
+    }
   }
 
   // Rebuild a route from a shared snapshot (start, waypoints, end + mode).
   restoreRoute(data) {
-    if (!this.map || !data || !Array.isArray(data.s) || data.s.length < 2) return
+    if (!this.map || !data || !Array.isArray(data.s) || data.s.length < 2)
+      return
     this.active = true
     this.clear()
     this.costing = data.c || "pedestrian"
     const s = data.s
-    const first = s[0]; const last = s[s.length - 1]
+    const first = s[0]
+    const last = s[s.length - 1]
     this.startName = first[2] || null
     this.manualStart = true
     this.start = { lat: Number(first[0]), lon: Number(first[1]) }
     this.addUserMarker([this.start.lon, this.start.lat])
     this.destName = last[2] || "Destination"
     this.end = { lat: Number(last[0]), lon: Number(last[1]) }
-    this.endMarker = this.addMarker([this.end.lon, this.end.lat], "#ef4444", "B")
-    this.waypoints = s.slice(1, -1).map((p) => ({ lat: Number(p[0]), lon: Number(p[1]), name: p[2] || "Stop" }))
+    this.endMarker = this.addMarker(
+      [this.end.lon, this.end.lat],
+      "#ef4444",
+      "B",
+    )
+    this.waypoints = s
+      .slice(1, -1)
+      .map((p) => ({
+        lat: Number(p[0]),
+        lon: Number(p[1]),
+        name: p[2] || "Stop",
+      }))
     this._syncWpMarkers()
     this.showState("preview")
     this.computeRoute(true)
@@ -398,11 +548,15 @@ export class DirectionsManager {
 
   // Tell the trip planner (place_sheet) to re-render the stop rows.
   _emitStops() {
-    document.dispatchEvent(new CustomEvent("directions:stops", { detail: {
-      start: { name: this.startName, isMe: !this.manualStart },
-      waypoints: this.waypoints.map((w) => ({ name: w.name })),
-      end: { name: this.destName },
-    } }))
+    document.dispatchEvent(
+      new CustomEvent("directions:stops", {
+        detail: {
+          start: { name: this.startName, isMe: !this.manualStart },
+          waypoints: this.waypoints.map((w) => ({ name: w.name })),
+          end: { name: this.destName },
+        },
+      }),
+    )
   }
 
   // Programmatic "directions to here" — destination = given coords, start =
@@ -418,7 +572,11 @@ export class DirectionsManager {
     this.destName = name || "Destination"
     this.startName = null
     this.end = { lat: Number(lat), lon: Number(lon) }
-    this.endMarker = this.addMarker([this.end.lon, this.end.lat], "#ef4444", "B")
+    this.endMarker = this.addMarker(
+      [this.end.lon, this.end.lat],
+      "#ef4444",
+      "B",
+    )
     this.setStatus("Locating you…")
     this.start = await this.currentLocation()
     this.addUserMarker([this.start.lon, this.start.lat])
@@ -429,7 +587,9 @@ export class DirectionsManager {
   }
 
   // Back-compat: older callers may still invoke routeTo.
-  routeTo(lat, lon) { return this.preview(lat, lon) }
+  routeTo(lat, lon) {
+    return this.preview(lat, lon)
+  }
 
   // Preview → live 3D turn-by-turn navigation.
   startNav() {
@@ -448,14 +608,21 @@ export class DirectionsManager {
 
   // End navigation → back to the 2D route preview (keeps the route on screen).
   stopNav() {
-    try { window.speechSynthesis?.cancel() } catch (e) { /* noop */ }
+    try {
+      window.speechSynthesis?.cancel()
+    } catch (e) {
+      /* noop */
+    }
     this.stopTracking()
     this.exitNav()
     this.showState("preview")
     this.flatView = false
     // Instant flatten (setPitch is reliable where fitBounds' pitch option is not),
     // then frame the whole route flat.
-    if (this.map) { this.map.setPitch(0); this.map.setBearing(0) }
+    if (this.map) {
+      this.map.setPitch(0)
+      this.map.setBearing(0)
+    }
     if (this.routeCoords.length) this.fitRoute(this.routeCoords)
     this.updateGuidance(false)
   }
@@ -474,12 +641,19 @@ export class DirectionsManager {
   // display, so toggle style.display (the [hidden] attribute would lose to it).
   showState(state) {
     const nav = state === "nav"
-    const set = (id, show) => { const el = document.getElementById(id); if (el) el.style.display = show ? "flex" : "none" }
+    const set = (id, show) => {
+      const el = document.getElementById(id)
+      if (el) el.style.display = show ? "flex" : "none"
+    }
     set("directions-preview-header", !nav)
     set("directions-preview-actions", !nav)
     set("directions-nav-controls", nav)
-    const trip = document.getElementById("directions-trip"); if (trip) trip.style.display = nav ? "none" : "block"
-    if (nav) { const rc = document.getElementById("directions-routes"); if (rc) rc.style.display = "none" }
+    const trip = document.getElementById("directions-trip")
+    if (trip) trip.style.display = nav ? "none" : "block"
+    if (nav) {
+      const rc = document.getElementById("directions-routes")
+      if (rc) rc.style.display = "none"
+    }
     if (!nav) set("directions-nav-banner", false)
   }
 
@@ -495,18 +669,25 @@ export class DirectionsManager {
     // Ride-hailing only makes sense when driving — hide for walk/bike/transit.
     if (this.costing !== "auto") return
     if (!this.start || !this.end) return
-    const s = this.start, e = this.end
+    const s = this.start,
+      e = this.end
     const name = encodeURIComponent(this.destName || "Destination")
-    if (uber) uber.href = `https://m.uber.com/ul/?action=setPickup&pickup[latitude]=${s.lat}&pickup[longitude]=${s.lon}&dropoff[latitude]=${e.lat}&dropoff[longitude]=${e.lon}&dropoff[nickname]=${name}`
+    if (uber)
+      uber.href = `https://m.uber.com/ul/?action=setPickup&pickup[latitude]=${s.lat}&pickup[longitude]=${s.lon}&dropoff[latitude]=${e.lat}&dropoff[longitude]=${e.lon}&dropoff[nickname]=${name}`
     // Bolt app scheme (mobile, app installed). Best-effort — no public web fallback.
-    if (bolt) bolt.href = `bolt://action/rideHailing?pickup_lat=${s.lat}&pickup_lng=${s.lon}&destination_lat=${e.lat}&destination_lng=${e.lon}`
+    if (bolt)
+      bolt.href = `bolt://action/rideHailing?pickup_lat=${s.lat}&pickup_lng=${s.lon}&destination_lat=${e.lat}&destination_lng=${e.lon}`
     try {
-      const res = await fetch(`/api/v1/ride_providers?lat=${s.lat}&lon=${s.lon}&api_key=${encodeURIComponent(this.apiKey)}`)
+      const res = await fetch(
+        `/api/v1/ride_providers?lat=${s.lat}&lon=${s.lon}&api_key=${encodeURIComponent(this.apiKey)}`,
+      )
       if (!res.ok) return
       const avail = (await res.json()).providers || []
       if (uber && avail.includes("uber")) uber.style.display = ""
       if (bolt && avail.includes("bolt")) bolt.style.display = ""
-    } catch (_) { /* leave hidden on error — only show where confirmed available */ }
+    } catch (_) {
+      /* leave hidden on error — only show where confirmed available */
+    }
   }
 
   // Enter navigation view: tilt to 3D, extrude buildings, watch for the user
@@ -520,9 +701,13 @@ export class DirectionsManager {
   exitNav() {
     this.map?.off("dragstart", this.boundPanStart)
     this.remove3DBuildings()
-    if (this.maneuverMarker) { this.maneuverMarker.remove(); this.maneuverMarker = null }
+    if (this.maneuverMarker) {
+      this.maneuverMarker.remove()
+      this.maneuverMarker = null
+    }
     this.showRecenter(false)
-    const bn = this.navBanner(); if (bn) bn.style.display = "none"
+    const bn = this.navBanner()
+    if (bn) bn.style.display = "none"
     this.userPanned = false
   }
 
@@ -533,25 +718,43 @@ export class DirectionsManager {
       if (!this.map.getSource("protomaps")) return
       if (this.map.getLayer("directions-buildings-3d")) return
       const before = this.map.getLayer("buildings") ? "buildings" : undefined
-      this.map.addLayer({
-        id: "directions-buildings-3d",
-        type: "fill-extrusion",
-        source: "protomaps",
-        "source-layer": "buildings",
-        minzoom: 14,
-        paint: {
-          "fill-extrusion-color": "#7c8597",
-          "fill-extrusion-height": ["coalesce", ["get", "height"], ["get", "render_height"], 6],
-          "fill-extrusion-base": ["coalesce", ["get", "min_height"], ["get", "render_min_height"], 0],
-          "fill-extrusion-opacity": 0.55,
+      this.map.addLayer(
+        {
+          id: "directions-buildings-3d",
+          type: "fill-extrusion",
+          source: "protomaps",
+          "source-layer": "buildings",
+          minzoom: 14,
+          paint: {
+            "fill-extrusion-color": "#7c8597",
+            "fill-extrusion-height": [
+              "coalesce",
+              ["get", "height"],
+              ["get", "render_height"],
+              6,
+            ],
+            "fill-extrusion-base": [
+              "coalesce",
+              ["get", "min_height"],
+              ["get", "render_min_height"],
+              0,
+            ],
+            "fill-extrusion-opacity": 0.55,
+          },
         },
-      }, before)
+        before,
+      )
       this.nav3d = true
-    } catch (e) { /* basemap lacks building heights — pitch alone still reads as 3D */ }
+    } catch (e) {
+      /* basemap lacks building heights — pitch alone still reads as 3D */
+    }
   }
 
   remove3DBuildings() {
-    try { if (this.map?.getLayer("directions-buildings-3d")) this.map.removeLayer("directions-buildings-3d") } catch (_) {}
+    try {
+      if (this.map?.getLayer("directions-buildings-3d"))
+        this.map.removeLayer("directions-buildings-3d")
+    } catch (_) {}
     this.nav3d = false
   }
 
@@ -570,7 +773,8 @@ export class DirectionsManager {
     return new Promise((resolve) => {
       if (!navigator.geolocation) return resolve(center())
       navigator.geolocation.getCurrentPosition(
-        (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+        (pos) =>
+          resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
         () => resolve(center()),
         { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
       )
@@ -589,7 +793,9 @@ export class DirectionsManager {
     const marker = new maplibregl.Marker({ element: el, draggable: true })
       .setLngLat(lngLat)
       .addTo(this.map)
-    marker.on("dragstart", () => { this.manualStart = true })
+    marker.on("dragstart", () => {
+      this.manualStart = true
+    })
     marker.on("dragend", () => {
       const ll = marker.getLngLat()
       this.start = { lat: ll.lat, lon: ll.lng }
@@ -621,7 +827,9 @@ export class DirectionsManager {
     try {
       this.watchId = navigator.geolocation.watchPosition(
         this.boundPosition,
-        () => { /* permission/timeout — keep the static route */ },
+        () => {
+          /* permission/timeout — keep the static route */
+        },
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
       )
     } catch (_) {
@@ -631,12 +839,20 @@ export class DirectionsManager {
 
   stopTracking() {
     if (this.watchId != null && navigator.geolocation) {
-      try { navigator.geolocation.clearWatch(this.watchId) } catch (_) {}
+      try {
+        navigator.geolocation.clearWatch(this.watchId)
+      } catch (_) {}
     }
     this.watchId = null
     this.tracking = false
-    if (this.recomputeTimer) { clearTimeout(this.recomputeTimer); this.recomputeTimer = null }
-    if (this._resumeTimer) { clearTimeout(this._resumeTimer); this._resumeTimer = null }
+    if (this.recomputeTimer) {
+      clearTimeout(this.recomputeTimer)
+      this.recomputeTimer = null
+    }
+    if (this._resumeTimer) {
+      clearTimeout(this._resumeTimer)
+      this._resumeTimer = null
+    }
   }
 
   // New GPS fix: move the puck and (throttled) recompute the route.
@@ -653,7 +869,9 @@ export class DirectionsManager {
     if (dev != null && dev > 45 && !this._rerouting) {
       this._rerouting = true
       this.setStatus("Rerouting…")
-      Promise.resolve(this.computeRoute(false)).finally(() => { this._rerouting = false })
+      Promise.resolve(this.computeRoute(false)).finally(() => {
+        this._rerouting = false
+      })
     } else {
       this.scheduleRecompute()
     }
@@ -675,8 +893,12 @@ export class DirectionsManager {
       const moved = this.haversine(this.start, this.lastRouteFrom)
       if (moved < DirectionsManager.MOVE_THRESHOLD_M) return
     }
-    const now = (typeof performance !== "undefined" ? performance.now() : Date.now())
-    const wait = Math.max(0, DirectionsManager.RECOMPUTE_INTERVAL_MS - (now - this.lastRouteAt))
+    const now =
+      typeof performance !== "undefined" ? performance.now() : Date.now()
+    const wait = Math.max(
+      0,
+      DirectionsManager.RECOMPUTE_INTERVAL_MS - (now - this.lastRouteAt),
+    )
     if (this.recomputeTimer) return // one pending recompute is enough
     this.recomputeTimer = setTimeout(() => {
       this.recomputeTimer = null
@@ -686,9 +908,12 @@ export class DirectionsManager {
 
   // Metres between two {lat,lon} points.
   haversine(a, b) {
-    const R = 6371000, toRad = (d) => (d * Math.PI) / 180
-    const dLat = toRad(b.lat - a.lat), dLon = toRad(b.lon - a.lon)
-    const s = Math.sin(dLat / 2) ** 2 +
+    const R = 6371000,
+      toRad = (d) => (d * Math.PI) / 180
+    const dLat = toRad(b.lat - a.lat),
+      dLon = toRad(b.lon - a.lon)
+    const s =
+      Math.sin(dLat / 2) ** 2 +
       Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2
     return 2 * R * Math.asin(Math.sqrt(s))
   }
@@ -698,11 +923,17 @@ export class DirectionsManager {
   async computeRoute(fit = false) {
     this.setStatus("Routing…")
     try {
-      const res = await fetch(`/api/v1/directions?api_key=${encodeURIComponent(this.apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ locations: this.orderedStops(), costing: this.costing }),
-      })
+      const res = await fetch(
+        `/api/v1/directions?api_key=${encodeURIComponent(this.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            locations: this.orderedStops(),
+            costing: this.costing,
+          }),
+        },
+      )
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         this.setStatus(`No route: ${err.error || res.status}`)
@@ -710,27 +941,41 @@ export class DirectionsManager {
       }
       const data = await res.json()
       // New shape: {routes:[Feature,...]}; tolerate a bare Feature (back-compat).
-      this.routes = Array.isArray(data.routes) ? data.routes : (data.type === "Feature" ? [data] : [])
-      if (!this.routes.length) { this.setStatus("No route found"); return }
+      this.routes = Array.isArray(data.routes)
+        ? data.routes
+        : data.type === "Feature"
+          ? [data]
+          : []
+      if (!this.routes.length) {
+        this.setStatus("No route found")
+        return
+      }
       this.selectedRouteIdx = 0
       // Render steps are isolated: a hiccup in one (a stale layer/source after
       // a basemap swap, say) used to abort the whole method — which left the
       // error text on screen AND skipped updateGuidance, so the follow-camera
       // silently stopped for the rest of the drive. Never again.
       const step = (name, fn) => {
-        try { fn() } catch (e) { console.error(`[Directions] ${name} failed:`, e) }
+        try {
+          fn()
+        } catch (e) {
+          console.error(`[Directions] ${name} failed:`, e)
+        }
       }
       step("applySelectedRoute", () => this.applySelectedRoute())
       step("drawRoutes", () => this.drawRoutes())
       step("renderRouteChoices", () => this.renderRouteChoices())
       this.setStatus("")
       this.lastRouteFrom = this.start ? { ...this.start } : null
-      this.lastRouteAt = (typeof performance !== "undefined" ? performance.now() : Date.now())
+      this.lastRouteAt =
+        typeof performance !== "undefined" ? performance.now() : Date.now()
       // Camera: nav follow-cam when tracking live; whole-route fit otherwise.
       step("camera", () => {
         if (fit && this.tracking) this.updateGuidance(true)
-        else if (fit) { this.fitRoute(this.routeCoords); this.updateGuidance(false) }
-        else this.updateGuidance(false)
+        else if (fit) {
+          this.fitRoute(this.routeCoords)
+          this.updateGuidance(false)
+        } else this.updateGuidance(false)
       })
     } catch (e) {
       this.setStatus(`Routing failed: ${e.message}`)
@@ -746,7 +991,10 @@ export class DirectionsManager {
     this.maneuvers = p.maneuvers || []
     const km = (p.distance_km ?? 0).toFixed(1)
     const mins = Math.round((p.duration_s ?? 0) / 60)
-    const live = this.tracking && !this.manualStart ? `  <span style="color:#16a34a">● Live</span>` : ""
+    const live =
+      this.tracking && !this.manualStart
+        ? `  <span style="color:#16a34a">● Live</span>`
+        : ""
     const arrive = this.arrivalClock(p.duration_s)
     this.setSummary(`${km} km · ${mins} min${arrive}${live}`, true)
     this.setTurns(this.maneuvers)
@@ -766,15 +1014,24 @@ export class DirectionsManager {
     const coords = this.routeCoords
     if (!coords || coords.length < 2) return
     const name = this.destName || "Route"
-    const pts = coords.map(([lon, lat]) => `<trkpt lat="${Number(lat).toFixed(6)}" lon="${Number(lon).toFixed(6)}"></trkpt>`).join("")
+    const pts = coords
+      .map(
+        ([lon, lat]) =>
+          `<trkpt lat="${Number(lat).toFixed(6)}" lon="${Number(lon).toFixed(6)}"></trkpt>`,
+      )
+      .join("")
     const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Dawarich" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${this.esc(name)}</name><trkseg>${pts}</trkseg></trk></gpx>`
     const blob = new Blob([gpx], { type: "application/gpx+xml" })
     const a = document.createElement("a")
     a.href = URL.createObjectURL(blob)
     a.download = `${name.replace(/[^\w.-]+/g, "_").slice(0, 50) || "route"}.gpx`
-    document.body.appendChild(a); a.click()
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove() }, 1000)
+    document.body.appendChild(a)
+    a.click()
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href)
+      a.remove()
+    }, 1000)
   }
 
   // Pick an alternative route (from the preview chooser) without refetching.
@@ -785,7 +1042,8 @@ export class DirectionsManager {
     this.drawRoutes()
     this.renderRouteChoices()
     this.updateGuidance(false)
-    if (!this.tracking && this.routeCoords.length) this.fitRoute(this.routeCoords)
+    if (!this.tracking && this.routeCoords.length)
+      this.fitRoute(this.routeCoords)
   }
 
   // Render the route chooser chips (only when there's more than one option).
@@ -793,7 +1051,11 @@ export class DirectionsManager {
     const el = document.getElementById("directions-routes")
     if (!el) return
     // Chooser is a preview-only affordance — not shown during active nav.
-    if (this.routes.length < 2 || this.tracking) { el.style.display = "none"; el.innerHTML = ""; return }
+    if (this.routes.length < 2 || this.tracking) {
+      el.style.display = "none"
+      el.innerHTML = ""
+      return
+    }
     el.style.display = "flex"
     el.innerHTML = ""
     this.routes.forEach((f, i) => {
@@ -818,24 +1080,38 @@ export class DirectionsManager {
       const id = `directions-alt-${i}`
       this.map.addSource(id, { type: "geojson", data: f })
       this.map.addLayer({
-        id, type: "line", source: id,
+        id,
+        type: "line",
+        source: id,
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#9aa0a6", "line-width": 5, "line-opacity": 0.85 },
+        paint: {
+          "line-color": "#9aa0a6",
+          "line-width": 5,
+          "line-opacity": 0.85,
+        },
       })
       this.map.on("click", id, () => this.selectRoute(i))
-      this.map.on("mouseenter", id, () => { this.map.getCanvas().style.cursor = "pointer" })
-      this.map.on("mouseleave", id, () => { this.map.getCanvas().style.cursor = "" })
+      this.map.on("mouseenter", id, () => {
+        this.map.getCanvas().style.cursor = "pointer"
+      })
+      this.map.on("mouseleave", id, () => {
+        this.map.getCanvas().style.cursor = ""
+      })
     })
     const sel = this.routes[this.selectedRouteIdx]
     if (!sel) return
     this.map.addSource("directions-route", { type: "geojson", data: sel })
     this.map.addLayer({
-      id: "directions-route-casing", type: "line", source: "directions-route",
+      id: "directions-route-casing",
+      type: "line",
+      source: "directions-route",
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": "#1d4ed8", "line-width": 8, "line-opacity": 0.4 },
     })
     this.map.addLayer({
-      id: "directions-route-line", type: "line", source: "directions-route",
+      id: "directions-route-line",
+      type: "line",
+      source: "directions-route",
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": "#3b82f6", "line-width": 4 },
     })
@@ -845,33 +1121,53 @@ export class DirectionsManager {
     ;["directions-route-line", "directions-route-casing"].forEach((id) => {
       if (this.map?.getLayer(id)) this.map.removeLayer(id)
     })
-    if (this.map?.getSource("directions-route")) this.map.removeSource("directions-route")
+    if (this.map?.getSource("directions-route"))
+      this.map.removeSource("directions-route")
     // Remove any alternate layers/sources from a previous draw.
     const style = this.map?.getStyle?.()
     if (style?.layers) {
-      style.layers.filter((l) => l.id.startsWith("directions-alt-")).forEach((l) => {
-        if (this.map.getLayer(l.id)) this.map.removeLayer(l.id)
-        if (this.map.getSource(l.id)) this.map.removeSource(l.id)
-      })
+      style.layers
+        .filter((l) => l.id.startsWith("directions-alt-"))
+        .forEach((l) => {
+          if (this.map.getLayer(l.id)) this.map.removeLayer(l.id)
+          if (this.map.getSource(l.id)) this.map.removeSource(l.id)
+        })
     }
   }
 
   fitRoute(coords) {
     if (!coords || coords.length < 2) return
-    const b = coords.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]))
+    const b = coords.reduce(
+      (acc, c) => acc.extend(c),
+      new maplibregl.LngLatBounds(coords[0], coords[0]),
+    )
     // Reserve the area the place sheet covers so the route fits in the VISIBLE
     // part of the map (above the sheet), not hidden behind it.
     const sheet = document.querySelector('[data-controller~="place-sheet"]')
-    const bottom = sheet && getComputedStyle(sheet).transform !== "none" ? sheet.offsetHeight + 24 : 60
+    const bottom =
+      sheet && getComputedStyle(sheet).transform !== "none"
+        ? sheet.offsetHeight + 24
+        : 60
     // Callers flatten the camera (setPitch 0) first; fitBounds preserves pitch,
     // so the overview comes out flat north-up.
-    this.map.fitBounds(b, { padding: { top: 80, left: 40, right: 40, bottom }, duration: 600 })
+    this.map.fitBounds(b, {
+      padding: { top: 80, left: 40, right: 40, bottom },
+      duration: 600,
+    })
   }
 
   // --- UI hooks (panel rendered by _directions_panel.html.erb) ---
-  panel() { return document.getElementById("directions-panel") }
-  setStatus(t) { const el = document.getElementById("directions-status"); if (el) el.textContent = t }
-  setSummary(t, html = false) { const el = document.getElementById("directions-summary"); if (el) el[html ? "innerHTML" : "textContent"] = t }
+  panel() {
+    return document.getElementById("directions-panel")
+  }
+  setStatus(t) {
+    const el = document.getElementById("directions-status")
+    if (el) el.textContent = t
+  }
+  setSummary(t, html = false) {
+    const el = document.getElementById("directions-summary")
+    if (el) el[html ? "innerHTML" : "textContent"] = t
+  }
   setTurns(list) {
     const el = document.getElementById("directions-turns")
     if (!el) return
@@ -888,7 +1184,9 @@ export class DirectionsManager {
   }
 
   // --- live guidance: next manoeuvre banner, highlight, follow-camera ---
-  navBanner() { return document.getElementById("directions-nav-banner") }
+  navBanner() {
+    return document.getElementById("directions-nav-banner")
+  }
   showRecenter(on) {
     const b = document.getElementById("directions-recenter")
     if (b) b.hidden = !on
@@ -898,7 +1196,8 @@ export class DirectionsManager {
   // next-manoeuvre banner + on-map highlight; optionally move the nav camera.
   updateGuidance(moveCamera) {
     if (!this.routeCoords.length || !this.maneuvers.length || !this.start) {
-      const bn = this.navBanner(); if (bn) bn.style.display = "none"
+      const bn = this.navBanner()
+      if (bn) bn.style.display = "none"
       return
     }
     const here = [this.start.lon, this.start.lat]
@@ -906,12 +1205,16 @@ export class DirectionsManager {
     // Next manoeuvre = first one whose turn point is ahead of us on the line.
     let next = this.maneuvers.find((m) => (m.begin_shape_index ?? 0) > idx)
     if (!next) next = this.maneuvers[this.maneuvers.length - 1]
-    const turnIdx = Math.min(next.begin_shape_index ?? this.routeCoords.length - 1, this.routeCoords.length - 1)
+    const turnIdx = Math.min(
+      next.begin_shape_index ?? this.routeCoords.length - 1,
+      this.routeCoords.length - 1,
+    )
     const turnCoord = this.routeCoords[turnIdx]
     const dist = this.alongDistance(idx, turnIdx)
 
     // Spoken guidance (once per maneuver, at ~far then imminent distance).
-    if (this.tracking && this.voiceOn) this.voiceCue(this.maneuvers.indexOf(next), next, dist)
+    if (this.tracking && this.voiceOn)
+      this.voiceCue(this.maneuvers.indexOf(next), next, dist)
 
     // Banner
     const banner = this.navBanner()
@@ -939,7 +1242,8 @@ export class DirectionsManager {
 
     // Follow-camera (3D, facing travel) unless the user panned away.
     if (moveCamera && this.tracking && !this.manualStart && !this.userPanned) {
-      const ahead = this.routeCoords[Math.min(idx + 1, this.routeCoords.length - 1)]
+      const ahead =
+        this.routeCoords[Math.min(idx + 1, this.routeCoords.length - 1)]
       const bearing = this.bearingDeg(here, ahead)
       this.navCamera(here, bearing)
     }
@@ -949,8 +1253,11 @@ export class DirectionsManager {
     if (!coord) return
     if (!this.maneuverMarker) {
       const el = document.createElement("div")
-      el.style.cssText = "width:18px;height:18px;border-radius:50%;background:#fbbc04;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5)"
-      this.maneuverMarker = new maplibregl.Marker({ element: el }).setLngLat(coord).addTo(this.map)
+      el.style.cssText =
+        "width:18px;height:18px;border-radius:50%;background:#fbbc04;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5)"
+      this.maneuverMarker = new maplibregl.Marker({ element: el })
+        .setLngLat(coord)
+        .addTo(this.map)
     } else {
       this.maneuverMarker.setLngLat(coord)
     }
@@ -967,7 +1274,9 @@ export class DirectionsManager {
     } else if (dist > 55 && dist <= 380 && !this._spoken[`${mi}:far`]) {
       this._spoken[`${mi}:far`] = 1
       const step = dist >= 150 ? 50 : 10
-      this.speak(`In ${Math.round(dist / step) * step} meters, ${man.instruction}`)
+      this.speak(
+        `In ${Math.round(dist / step) * step} meters, ${man.instruction}`,
+      )
     }
   }
 
@@ -980,20 +1289,35 @@ export class DirectionsManager {
       u.rate = 1.05
       u.lang = "en-US"
       s.speak(u)
-    } catch (e) { /* noop */ }
+    } catch (e) {
+      /* noop */
+    }
   }
 
   toggleVoice() {
     this.voiceOn = !this.voiceOn
-    try { localStorage.setItem("dawarichNavVoice", this.voiceOn ? "on" : "off") } catch (e) { /* noop */ }
-    if (!this.voiceOn) { try { window.speechSynthesis?.cancel() } catch (e) { /* noop */ } }
+    try {
+      localStorage.setItem("dawarichNavVoice", this.voiceOn ? "on" : "off")
+    } catch (e) {
+      /* noop */
+    }
+    if (!this.voiceOn) {
+      try {
+        window.speechSynthesis?.cancel()
+      } catch (e) {
+        /* noop */
+      }
+    }
     this.updateVoiceButton()
     if (this.voiceOn) this.speak("Voice on", true)
   }
 
   // Inject a 🔊/🔇 toggle at the front of the nav controls row (once).
   ensureVoiceButton() {
-    if (document.getElementById("directions-voice-btn")) { this.updateVoiceButton(); return }
+    if (document.getElementById("directions-voice-btn")) {
+      this.updateVoiceButton()
+      return
+    }
     const controls = document.getElementById("directions-nav-controls")
     if (!controls) return
     const b = document.createElement("button")
@@ -1009,7 +1333,10 @@ export class DirectionsManager {
     const b = document.getElementById("directions-voice-btn")
     if (!b) return
     b.textContent = this.voiceOn ? "🔊" : "🔇"
-    b.setAttribute("aria-label", this.voiceOn ? "Mute voice guidance" : "Unmute voice guidance")
+    b.setAttribute(
+      "aria-label",
+      this.voiceOn ? "Mute voice guidance" : "Unmute voice guidance",
+    )
     b.setAttribute("aria-pressed", this.voiceOn ? "true" : "false")
   }
 
@@ -1018,10 +1345,17 @@ export class DirectionsManager {
   navCamera(center, bearing) {
     if (!this.map) return
     const sheet = document.querySelector('[data-controller~="place-sheet"]')
-    const bottom = sheet && getComputedStyle(sheet).transform !== "none" ? sheet.offsetHeight + 40 : 80
+    const bottom =
+      sheet && getComputedStyle(sheet).transform !== "none"
+        ? sheet.offsetHeight + 40
+        : 80
     this.map.easeTo({
       center,
-      bearing: this.flatView ? 0 : (Number.isFinite(bearing) ? bearing : this.map.getBearing()),
+      bearing: this.flatView
+        ? 0
+        : Number.isFinite(bearing)
+          ? bearing
+          : this.map.getBearing(),
       pitch: this.flatView ? 0 : 58,
       zoom: Math.max(this.map.getZoom(), 16.5),
       padding: { top: 140, bottom, left: 0, right: 0 },
@@ -1030,15 +1364,26 @@ export class DirectionsManager {
   }
 
   resetCamera() {
-    try { this.map?.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 }) } catch (_) {}
+    try {
+      this.map?.easeTo({
+        pitch: 0,
+        bearing: 0,
+        padding: { top: 0, bottom: 0, left: 0, right: 0 },
+        duration: 500,
+      })
+    } catch (_) {}
   }
 
   // Index of the route vertex nearest the given [lon,lat].
   nearestVertexIndex(lonlat) {
-    let best = 0, bestD = Infinity
+    let best = 0,
+      bestD = Infinity
     for (let i = 0; i < this.routeCoords.length; i++) {
       const d = this.havLL(this.routeCoords[i], lonlat)
-      if (d < bestD) { bestD = d; best = i }
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
     }
     return best
   }
@@ -1046,20 +1391,27 @@ export class DirectionsManager {
   // Distance in metres along the polyline between vertex indices i and j.
   alongDistance(i, j) {
     let d = 0
-    for (let k = i; k < j; k++) d += this.havLL(this.routeCoords[k], this.routeCoords[k + 1])
+    for (let k = i; k < j; k++)
+      d += this.havLL(this.routeCoords[k], this.routeCoords[k + 1])
     return d
   }
 
   // Initial bearing (degrees) from a→b, both [lon,lat].
   bearingDeg(a, b) {
-    const toRad = (x) => (x * Math.PI) / 180, toDeg = (x) => (x * 180) / Math.PI
-    const φ1 = toRad(a[1]), φ2 = toRad(b[1]), Δλ = toRad(b[0] - a[0])
+    const toRad = (x) => (x * Math.PI) / 180,
+      toDeg = (x) => (x * 180) / Math.PI
+    const φ1 = toRad(a[1]),
+      φ2 = toRad(b[1]),
+      Δλ = toRad(b[0] - a[0])
     const y = Math.sin(Δλ) * Math.cos(φ2)
-    const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ)
+    const x =
+      Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ)
     return (toDeg(Math.atan2(y, x)) + 360) % 360
   }
 
-  havLL(a, b) { return this.haversine({ lon: a[0], lat: a[1] }, { lon: b[0], lat: b[1] }) }
+  havLL(a, b) {
+    return this.haversine({ lon: a[0], lat: a[1] }, { lon: b[0], lat: b[1] })
+  }
 
   fmtDist(m) {
     if (m < 1000) return `${Math.max(0, Math.round(m / 10) * 10)} m`
