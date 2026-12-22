@@ -2,6 +2,12 @@
 // Valhalla (vicquick fork, "synthesize Dawarich + Atlas"). Self-contained:
 // click to set start/destination, draw the route, show distance/time + turns.
 import maplibregl from "maplibre-gl"
+import {
+  cumulativeDistances,
+  legEnds,
+  projectOnRoute,
+  remainingSeconds,
+} from "maps_maplibre/utils/route_progress"
 
 export class DirectionsManager {
   constructor(controller) {
@@ -18,13 +24,25 @@ export class DirectionsManager {
     this.watchId = null // navigator.geolocation.watchPosition handle
     this.userMarker = null // blue "you are here" puck (also the route origin)
     this.manualStart = false // user dragged the puck → stop GPS auto-follow
-    this.lastRouteFrom = null // origin used for the last drawn route {lat,lon}
-    this.lastRouteAt = 0 // perf timestamp of the last route compute
-    this.recomputeTimer = null
+    this.lastRerouteAt = -Infinity
+    this.offRouteFixes = 0
     this.tracking = false
+    this.arrived = false
+    this.wakeLock = null
+    this._request = 0 // newest route/locate request; older answers are dropped
+    this._altListeners = []
     this.boundPosition = this.onPosition.bind(this)
+    this.boundStyleData = () => this.restoreAfterStyleChange()
+    this.boundVisibility = () => {
+      if (document.visibilityState === "visible" && this.tracking)
+        this.keepScreenOn()
+    }
     // --- turn-by-turn guidance + 3D nav camera ---
     this.routeCoords = [] // [[lon,lat], ...] full polyline
+    this.cumulative = [0] // metres from the start to each vertex
+    this.legEnds = [] // metres at which each stop / the destination lies
+    this.legsPassed = 0
+    this.along = 0 // metres travelled along the route
     this.maneuvers = [] // [{instruction,type,begin_shape_index,...}]
     this.maneuverMarker = null // highlight at the next turn
     this.userPanned = false // user dragged the map → pause follow-cam
@@ -60,9 +78,10 @@ export class DirectionsManager {
     }
   }
 
-  // Recompute throttle: don't hammer Valhalla on every GPS tick.
-  static MOVE_THRESHOLD_M = 25 // ignore jitter below this
-  static RECOMPUTE_INTERVAL_MS = 4000
+  static OFF_ROUTE_M = 45 // further away than this = left the route
+  static OFF_ROUTE_FIXES = 2 // …on this many fixes in a row (one can be a GPS jump)
+  static REROUTE_INTERVAL_MS = 4000 // don't hammer Valhalla while off-route
+  static ARRIVE_M = 25
   static RESUME_FOLLOW_MS = 12000 // auto-resume follow-cam after a manual pan
 
   get map() {
@@ -112,10 +131,18 @@ export class DirectionsManager {
     this.userMarker = null
     this.endMarker = null
     this.manualStart = false
-    this.lastRouteFrom = null
-    this.lastRouteAt = 0
+    this._request++ // drop answers still on their way
+    this.lastRerouteAt = -Infinity
+    this.offRouteFixes = 0
+    this.arrived = false
     this.routeCoords = []
+    this.cumulative = [0]
+    this.legEnds = []
+    this.legsPassed = 0
+    this.along = 0
     this.maneuvers = []
+    this.transitItins = null
+    this.map?.off("styledata", this.boundStyleData)
     this.routes = []
     this.selectedRouteIdx = 0
     this._rerouting = false
@@ -148,7 +175,9 @@ export class DirectionsManager {
   // Public-transport routing via OTP2 (all-Germany GTFS).
   async computeTransit() {
     if (!this.start || !this.end) return
+    const request = ++this._request
     this.setStatus("Finding public transport…")
+    this.routes = []
     this.removeRoute()
     // Transit has no turn-by-turn Start / ride hand-off / driving alternates.
     ;["directions-preview-actions", "directions-routes"].forEach((id) => {
@@ -164,6 +193,7 @@ export class DirectionsManager {
           body: JSON.stringify({ from: this.start, to: this.end }),
         },
       )
+      if (request !== this._request) return
       if (res.status === 503 || res.status === 404) {
         this.setStatus("Public transport — not available yet")
         return
@@ -172,8 +202,11 @@ export class DirectionsManager {
         this.setStatus("No transit route")
         return
       }
-      this.renderTransit(await res.json())
+      const data = await res.json()
+      if (request !== this._request) return
+      this.renderTransit(data)
     } catch (e) {
+      if (request !== this._request) return
       this.setStatus("Public transport unavailable")
     }
   }
@@ -229,7 +262,7 @@ export class DirectionsManager {
   }
 
   // Draw an itinerary: transit legs solid + coloured, walk legs dashed grey.
-  drawTransit(it) {
+  drawTransit(it, fit = true) {
     this.removeRoute()
     const feats = (it.legs || [])
       .filter((l) => l.geometry && l.geometry.length > 1)
@@ -242,10 +275,11 @@ export class DirectionsManager {
         geometry: { type: "LineString", coordinates: l.geometry },
       }))
     if (!feats.length) return
-    if (this.map.setPitch) {
+    if (fit && this.map.setPitch) {
       this.map.setPitch(0)
       this.map.setBearing(0)
     }
+    this.watchStyle()
     this.map.addSource("directions-route", {
       type: "geojson",
       data: { type: "FeatureCollection", features: feats },
@@ -272,7 +306,7 @@ export class DirectionsManager {
         "line-dasharray": [1, 1.6],
       },
     })
-    this.fitRoute(feats.flatMap((f) => f.geometry.coordinates))
+    if (fit) this.fitRoute(feats.flatMap((f) => f.geometry.coordinates))
   }
 
   esc(s) {
@@ -394,11 +428,19 @@ export class DirectionsManager {
 
   async useMyLocation() {
     if (!this.map) return
+    const request = ++this._request
+    this.setStatus("Locating you…")
+    const here = await this.currentLocation()
+    if (request !== this._request) return
+    if (!here) {
+      this.setStatus(DirectionsManager.NO_LOCATION)
+      return
+    }
     this.manualStart = false
     this.startName = null
-    this.start = await this.currentLocation()
-    if (this.userMarker)
-      this.userMarker.setLngLat([this.start.lon, this.start.lat])
+    this.start = here
+    if (this.userMarker) this.userMarker.setLngLat([here.lon, here.lat])
+    else this.addUserMarker([here.lon, here.lat])
     this.computeRoute(true)
     this._emitStops()
   }
@@ -551,7 +593,9 @@ export class DirectionsManager {
     document.dispatchEvent(
       new CustomEvent("directions:stops", {
         detail: {
-          start: { name: this.startName, isMe: !this.manualStart },
+          start: this.start
+            ? { name: this.startName, isMe: !this.manualStart }
+            : { name: "Choose a starting point", isMe: false },
           waypoints: this.waypoints.map((w) => ({ name: w.name })),
           end: { name: this.destName },
         },
@@ -577,10 +621,21 @@ export class DirectionsManager {
       "#ef4444",
       "B",
     )
-    this.setStatus("Locating you…")
-    this.start = await this.currentLocation()
-    this.addUserMarker([this.start.lon, this.start.lat])
+    this.setSummary("")
+    this.setTurns([])
     this.showState("preview")
+    this.setStatus("Locating you…")
+    const request = ++this._request
+    const here = await this.currentLocation()
+    // Closed, or another place/start picked while the GPS was still searching.
+    if (request !== this._request) return
+    if (!here) {
+      this.setStatus(DirectionsManager.NO_LOCATION)
+      this._emitStops()
+      return
+    }
+    this.start = here
+    this.addUserMarker([here.lon, here.lat])
     this.computeRoute(true) // tracking off → 2D whole-route fit
     this.renderRideLinks()
     this._emitStops()
@@ -593,9 +648,17 @@ export class DirectionsManager {
 
   // Preview → live 3D turn-by-turn navigation.
   startNav() {
-    if (!this.end || !this.start) return
+    if (!this.end || !this.start || !this.routeCoords.length) return
     this.flatView = false
     this._spoken = {}
+    this.arrived = false
+    this.along = 0
+    this.offRouteFixes = 0
+    // Navigating always follows the device, even when the preview was planned
+    // from a hand-picked start. Too far from it → the first fixes reroute.
+    this.manualStart = false
+    this.startName = null
+    this.userMarker?.setDraggable(false)
     const t = document.getElementById("directions-2d-toggle")
     if (t) t.textContent = "⊞ 2D"
     this.ensureVoiceButton()
@@ -603,7 +666,11 @@ export class DirectionsManager {
     this.startTracking()
     this.showState("nav")
     if (this.voiceOn) this.speak("Starting navigation", true)
-    this.computeRoute(true) // tracking on → 3D follow-cam + guidance
+    // Keep the route on screen (it may be a chosen alternative) and drive it.
+    const choices = document.getElementById("directions-routes")
+    if (choices) choices.style.display = "none"
+    this.updateGuidance(true)
+    this._emitStops()
   }
 
   // End navigation → back to the 2D route preview (keeps the route on screen).
@@ -615,6 +682,10 @@ export class DirectionsManager {
     }
     this.stopTracking()
     this.exitNav()
+    this.arrived = false
+    this.setStatus("")
+    this.userMarker?.setDraggable(true)
+    this.renderProgress() // drops the "Live" badge
     this.showState("preview")
     this.flatView = false
     // Instant flatten (setPitch is reliable where fitBounds' pitch option is not),
@@ -696,10 +767,14 @@ export class DirectionsManager {
     this.userPanned = false
     this.add3DBuildings()
     this.map?.on("dragstart", this.boundPanStart)
+    this.keepScreenOn()
+    document.addEventListener("visibilitychange", this.boundVisibility)
   }
 
   exitNav() {
     this.map?.off("dragstart", this.boundPanStart)
+    document.removeEventListener("visibilitychange", this.boundVisibility)
+    this.releaseScreen()
     this.remove3DBuildings()
     if (this.maneuverMarker) {
       this.maneuverMarker.remove()
@@ -758,24 +833,50 @@ export class DirectionsManager {
     this.nav3d = false
   }
 
+  // Phones dim and lock mid-drive otherwise. The browser drops the lock when
+  // the page is hidden, so boundVisibility asks again on return.
+  async keepScreenOn() {
+    try {
+      const lock = await navigator.wakeLock?.request("screen")
+      if (!lock) return
+      if (!this.tracking) {
+        lock.release()
+        return
+      }
+      this.releaseScreen()
+      this.wakeLock = lock
+    } catch (_) {
+      /* battery saver or unsupported: navigation works without it */
+    }
+  }
+
+  releaseScreen() {
+    try {
+      this.wakeLock?.release()
+    } catch (_) {
+      /* already gone */
+    }
+    this.wakeLock = null
+  }
+
   recenter() {
     this.userPanned = false
     this.showRecenter(false)
     this.updateGuidance(true)
   }
 
-  // Resolve the user's position; resolve to map center on denial/timeout.
+  static NO_LOCATION =
+    "Location unavailable. Tap the start field to choose a starting point."
+
+  // The device position, or null when it can't be had. Never a stand-in: a
+  // route from the map centre labelled "Your location" is worse than none.
   currentLocation() {
-    const center = () => {
-      const c = this.map.getCenter()
-      return { lat: c.lat, lon: c.lng }
-    }
     return new Promise((resolve) => {
-      if (!navigator.geolocation) return resolve(center())
+      if (!navigator.geolocation) return resolve(null)
       navigator.geolocation.getCurrentPosition(
         (pos) =>
           resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-        () => resolve(center()),
+        () => resolve(null),
         { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
       )
     })
@@ -828,7 +929,7 @@ export class DirectionsManager {
       this.watchId = navigator.geolocation.watchPosition(
         this.boundPosition,
         () => {
-          /* permission/timeout — keep the static route */
+          if (this.tracking) this.setStatus("Waiting for GPS…")
         },
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
       )
@@ -845,83 +946,110 @@ export class DirectionsManager {
     }
     this.watchId = null
     this.tracking = false
-    if (this.recomputeTimer) {
-      clearTimeout(this.recomputeTimer)
-      this.recomputeTimer = null
-    }
     if (this._resumeTimer) {
       clearTimeout(this._resumeTimer)
       this._resumeTimer = null
     }
   }
 
-  // New GPS fix: move the puck and (throttled) recompute the route.
+  // New GPS fix: move the puck, advance along the route, reroute if we left it.
+  // The route itself is only refetched when off-route: refetching it while
+  // driving renumbered the maneuvers, which silenced the voice after one turn.
   onPosition(pos) {
-    if (this.manualStart || !this.active) return
+    if (!this.tracking || this.manualStart || !this.active) return
     const here = { lat: pos.coords.latitude, lon: pos.coords.longitude }
     this.start = here
     if (this.userMarker) this.userMarker.setLngLat([here.lon, here.lat])
-    // Smoothly update the banner + follow-cam every fix; recompute the actual
-    // route only when throttled (below).
-    this.updateGuidance(true)
-    // Off-route → reroute now instead of waiting for the throttle.
-    const dev = this.deviationFromRoute(here)
-    if (dev != null && dev > 45 && !this._rerouting) {
-      this._rerouting = true
-      this.setStatus("Rerouting…")
-      Promise.resolve(this.computeRoute(false)).finally(() => {
-        this._rerouting = false
-      })
-    } else {
-      this.scheduleRecompute()
-    }
-  }
 
-  // Metres from the user to the nearest point on the active route (approx, by
-  // nearest polyline vertex). null when there's no route yet.
-  deviationFromRoute(here) {
-    if (!this.routeCoords.length) return null
-    const idx = this.nearestVertexIndex([here.lon, here.lat])
-    return this.havLL(this.routeCoords[idx], [here.lon, here.lat])
-  }
-
-  // Recompute only when the user has actually moved (>25 m) and at most once
-  // every few seconds — avoids spamming Valhalla on GPS jitter.
-  scheduleRecompute() {
-    if (!this.end || !this.start) return
-    if (this.lastRouteFrom) {
-      const moved = this.haversine(this.start, this.lastRouteFrom)
-      if (moved < DirectionsManager.MOVE_THRESHOLD_M) return
-    }
-    const now =
-      typeof performance !== "undefined" ? performance.now() : Date.now()
-    const wait = Math.max(
-      0,
-      DirectionsManager.RECOMPUTE_INTERVAL_MS - (now - this.lastRouteAt),
+    const hit = projectOnRoute(
+      this.routeCoords,
+      this.cumulative,
+      [here.lon, here.lat],
+      this.along,
     )
-    if (this.recomputeTimer) return // one pending recompute is enough
-    this.recomputeTimer = setTimeout(() => {
-      this.recomputeTimer = null
-      if (this.active && !this.manualStart) this.computeRoute(false)
-    }, wait)
+    if (!hit) return
+    const limit = Math.max(
+      DirectionsManager.OFF_ROUTE_M,
+      (pos.coords.accuracy || 0) * 1.5,
+    )
+    if (hit.offset > limit) {
+      this.offRouteFixes++
+      this.updateGuidance(true)
+      this.reroute()
+      return
+    }
+
+    this.offRouteFixes = 0
+    this.along = hit.along
+    if (!this._rerouting) this.setStatus("")
+    this.passStops()
+    this.renderProgress()
+    if (this.remainingM() <= DirectionsManager.ARRIVE_M) this.arrive()
+    else this.updateGuidance(true)
   }
 
-  // Metres between two {lat,lon} points.
-  haversine(a, b) {
-    const R = 6371000,
-      toRad = (d) => (d * Math.PI) / 180
-    const dLat = toRad(b.lat - a.lat),
-      dLon = toRad(b.lon - a.lon)
-    const s =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2
-    return 2 * R * Math.asin(Math.sqrt(s))
+  reroute() {
+    const now = performance.now()
+    if (
+      this._rerouting ||
+      this.offRouteFixes < DirectionsManager.OFF_ROUTE_FIXES
+    )
+      return
+    if (now - this.lastRerouteAt < DirectionsManager.REROUTE_INTERVAL_MS) return
+    this._rerouting = true
+    this.lastRerouteAt = now
+    this.computeRoute(false, "Rerouting…").finally(() => {
+      this._rerouting = false
+    })
   }
 
-  // fit=true frames the whole route (initial open / mode change). Live
-  // recomputes pass fit=false so the camera doesn't jerk while you move.
-  async computeRoute(fit = false) {
-    this.setStatus("Routing…")
+  // Tick off stops we have driven past, so a reroute doesn't lead back to them.
+  passStops() {
+    while (
+      this.waypoints.length &&
+      this.legsPassed < this.legEnds.length - 1 &&
+      this.along >= this.legEnds[this.legsPassed] - DirectionsManager.ARRIVE_M
+    ) {
+      this.legsPassed++
+      this.waypoints.shift()
+      this._syncWpMarkers()
+      this._emitStops()
+    }
+  }
+
+  arrive() {
+    this.arrived = true
+    this.stopTracking()
+    this.releaseScreen()
+    this.showRecenter(false)
+    if (this.maneuverMarker) {
+      this.maneuverMarker.remove()
+      this.maneuverMarker = null
+    }
+    const set = (id, text) => {
+      const el = document.getElementById(id)
+      if (el) el.textContent = text
+    }
+    set("directions-nav-arrow", "📍")
+    set("directions-nav-dist", "You have arrived")
+    set("directions-nav-instr", this.destName || "")
+    const banner = this.navBanner()
+    if (banner) banner.style.display = "flex"
+    this.renderProgress()
+    this.speak("You have arrived")
+  }
+
+  remainingM() {
+    return Math.max(0, this.cumulative[this.cumulative.length - 1] - this.along)
+  }
+
+  // fit=true frames the whole route (initial open / mode change). Reroutes
+  // pass fit=false so the camera doesn't jerk while you move.
+  async computeRoute(fit = false, status = "Routing…") {
+    if (!this.start || !this.end) return
+    if (this.costing === "transit") return this.computeTransit()
+    const request = ++this._request
+    this.setStatus(status)
     try {
       const res = await fetch(
         `/api/v1/directions?api_key=${encodeURIComponent(this.apiKey)}`,
@@ -936,10 +1064,12 @@ export class DirectionsManager {
       )
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
+        if (request !== this._request) return
         this.setStatus(`No route: ${err.error || res.status}`)
         return
       }
       const data = await res.json()
+      if (request !== this._request) return // a newer request owns the screen
       // New shape: {routes:[Feature,...]}; tolerate a bare Feature (back-compat).
       this.routes = Array.isArray(data.routes)
         ? data.routes
@@ -966,9 +1096,6 @@ export class DirectionsManager {
       step("drawRoutes", () => this.drawRoutes())
       step("renderRouteChoices", () => this.renderRouteChoices())
       this.setStatus("")
-      this.lastRouteFrom = this.start ? { ...this.start } : null
-      this.lastRouteAt =
-        typeof performance !== "undefined" ? performance.now() : Date.now()
       // Camera: nav follow-cam when tracking live; whole-route fit otherwise.
       step("camera", () => {
         if (fit && this.tracking) this.updateGuidance(true)
@@ -978,6 +1105,7 @@ export class DirectionsManager {
         } else this.updateGuidance(false)
       })
     } catch (e) {
+      if (request !== this._request) return
       this.setStatus(`Routing failed: ${e.message}`)
     }
   }
@@ -989,15 +1117,35 @@ export class DirectionsManager {
     const p = f.properties || {}
     this.routeCoords = f.geometry?.coordinates || []
     this.maneuvers = p.maneuvers || []
-    const km = (p.distance_km ?? 0).toFixed(1)
-    const mins = Math.round((p.duration_s ?? 0) / 60)
-    const live =
-      this.tracking && !this.manualStart
-        ? `  <span style="color:#16a34a">● Live</span>`
-        : ""
-    const arrive = this.arrivalClock(p.duration_s)
-    this.setSummary(`${km} km · ${mins} min${arrive}${live}`, true)
+    this.cumulative = cumulativeDistances(this.routeCoords)
+    this.legEnds = legEnds(this.maneuvers, this.cumulative)
+    this.legsPassed = 0
+    this.along = 0
+    this.offRouteFixes = 0
+    this._spoken = {} // cues are keyed by maneuver number, which starts over
+    this.renderProgress()
     this.setTurns(this.maneuvers)
+  }
+
+  // "12.3 km · 18 min · arrive 14:32": the whole route in the preview, what is
+  // left of it while driving.
+  renderProgress() {
+    const p = this.routes[this.selectedRouteIdx]?.properties
+    if (!p) return
+    if (this.arrived) {
+      this.setSummary("")
+      return
+    }
+    const driving = this.tracking && !this.manualStart
+    const km = driving ? this.remainingM() / 1000 : (p.distance_km ?? 0)
+    const seconds = driving
+      ? remainingSeconds(this.maneuvers, this.cumulative, this.along)
+      : (p.duration_s ?? 0)
+    const live = driving ? `  <span style="color:#16a34a">● Live</span>` : ""
+    this.setSummary(
+      `${km.toFixed(1)} km · ${Math.round(seconds / 60)} min${this.arrivalClock(seconds)}${live}`,
+      true,
+    )
   }
 
   // "· arrive 14:32" — the live ETA Google shows. Only for a known duration.
@@ -1075,6 +1223,7 @@ export class DirectionsManager {
   // Draw all routes: alternatives in grey underneath, selected in blue on top.
   drawRoutes() {
     this.removeRoute()
+    this.watchStyle()
     this.routes.forEach((f, i) => {
       if (i === this.selectedRouteIdx) return
       const id = `directions-alt-${i}`
@@ -1090,11 +1239,15 @@ export class DirectionsManager {
           "line-opacity": 0.85,
         },
       })
-      this.map.on("click", id, () => this.selectRoute(i))
-      this.map.on("mouseenter", id, () => {
+      const listen = (type, fn) => {
+        this.map.on(type, id, fn)
+        this._altListeners.push([type, id, fn])
+      }
+      listen("click", () => this.selectRoute(i))
+      listen("mouseenter", () => {
         this.map.getCanvas().style.cursor = "pointer"
       })
-      this.map.on("mouseleave", id, () => {
+      listen("mouseleave", () => {
         this.map.getCanvas().style.cursor = ""
       })
     })
@@ -1117,7 +1270,34 @@ export class DirectionsManager {
     })
   }
 
+  // A basemap switch replaces the whole style and takes the route with it.
+  // styledata fires for every kind of switch (style.load does not when MapLibre
+  // diffs the new style in).
+  watchStyle() {
+    this.map.off("styledata", this.boundStyleData)
+    this.map.on("styledata", this.boundStyleData)
+  }
+
+  restoreAfterStyleChange() {
+    if (this.map.getSource("directions-route")) return
+    try {
+      if (this.routes.length) this.drawRoutes()
+      else if (this.transitItins?.length)
+        this.drawTransit(this.transitItins[this.selTransit], false)
+      if (this.tracking) {
+        this.nav3d = false
+        this.add3DBuildings()
+      }
+    } catch (_) {
+      /* new style not ready yet: the next styledata tries again */
+    }
+  }
+
   removeRoute() {
+    this._altListeners.forEach(([type, id, fn]) => {
+      this.map?.off(type, id, fn)
+    })
+    this._altListeners = []
     ;["directions-route-line", "directions-route-casing"].forEach((id) => {
       if (this.map?.getLayer(id)) this.map.removeLayer(id)
     })
@@ -1150,6 +1330,8 @@ export class DirectionsManager {
         : 60
     // Callers flatten the camera (setPitch 0) first; fitBounds preserves pitch,
     // so the overview comes out flat north-up.
+    // fitBounds ADDS its padding to the map's own, and navigation leaves a big one.
+    this.map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 })
     this.map.fitBounds(b, {
       padding: { top: 80, left: 40, right: 40, bottom },
       duration: 600,
@@ -1201,19 +1383,18 @@ export class DirectionsManager {
       return
     }
     const here = [this.start.lon, this.start.lat]
-    const idx = this.nearestVertexIndex(here)
+    const last = this.routeCoords.length - 1
+    const at = (m) =>
+      this.cumulative[Math.min(m.begin_shape_index ?? last, last)]
     // Next manoeuvre = first one whose turn point is ahead of us on the line.
-    let next = this.maneuvers.find((m) => (m.begin_shape_index ?? 0) > idx)
+    let next = this.maneuvers.find((m) => at(m) > this.along)
     if (!next) next = this.maneuvers[this.maneuvers.length - 1]
-    const turnIdx = Math.min(
-      next.begin_shape_index ?? this.routeCoords.length - 1,
-      this.routeCoords.length - 1,
-    )
-    const turnCoord = this.routeCoords[turnIdx]
-    const dist = this.alongDistance(idx, turnIdx)
+    const turnCoord =
+      this.routeCoords[Math.min(next.begin_shape_index ?? last, last)]
+    const dist = Math.max(0, at(next) - this.along)
 
     // Spoken guidance (once per maneuver, at ~far then imminent distance).
-    if (this.tracking && this.voiceOn)
+    if (this.tracking && this.voiceOn && !this.offRouteFixes)
       this.voiceCue(this.maneuvers.indexOf(next), next, dist)
 
     // Banner
@@ -1242,10 +1423,7 @@ export class DirectionsManager {
 
     // Follow-camera (3D, facing travel) unless the user panned away.
     if (moveCamera && this.tracking && !this.manualStart && !this.userPanned) {
-      const ahead =
-        this.routeCoords[Math.min(idx + 1, this.routeCoords.length - 1)]
-      const bearing = this.bearingDeg(here, ahead)
-      this.navCamera(here, bearing)
+      this.navCamera(here, this.roadBearing())
     }
   }
 
@@ -1374,26 +1552,18 @@ export class DirectionsManager {
     } catch (_) {}
   }
 
-  // Index of the route vertex nearest the given [lon,lat].
-  nearestVertexIndex(lonlat) {
-    let best = 0,
-      bestD = Infinity
-    for (let i = 0; i < this.routeCoords.length; i++) {
-      const d = this.havLL(this.routeCoords[i], lonlat)
-      if (d < bestD) {
-        bestD = d
-        best = i
-      }
-    }
-    return best
-  }
-
-  // Distance in metres along the polyline between vertex indices i and j.
-  alongDistance(i, j) {
-    let d = 0
-    for (let k = i; k < j; k++)
-      d += this.havLL(this.routeCoords[k], this.routeCoords[k + 1])
-    return d
+  // Direction of the road we are on. Looks at least 10 m ahead, because tiny
+  // segments in a bend would swing the camera around.
+  roadBearing() {
+    const from = this.cumulative.findLastIndex((d) => d <= this.along)
+    let to = from + 1
+    while (
+      to < this.cumulative.length - 1 &&
+      this.cumulative[to] < this.along + 10
+    )
+      to++
+    if (from < 0 || !this.routeCoords[to]) return NaN
+    return this.bearingDeg(this.routeCoords[from], this.routeCoords[to])
   }
 
   // Initial bearing (degrees) from a→b, both [lon,lat].
@@ -1407,10 +1577,6 @@ export class DirectionsManager {
     const x =
       Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ)
     return (toDeg(Math.atan2(y, x)) + 360) % 360
-  }
-
-  havLL(a, b) {
-    return this.haversine({ lon: a[0], lat: a[1] }, { lon: b[0], lat: b[1] })
   }
 
   fmtDist(m) {
