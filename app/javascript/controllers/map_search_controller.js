@@ -12,34 +12,131 @@ const RESULT_SRC = "search-results"
 // server's DiscoveryController resolver; kept compact — the server is the
 // source of truth and handles anything this misses.
 const CAT_KEYS = new Set([
-  "restaurant", "cafe", "bar", "fast_food", "fuel", "charging", "atm", "bank",
-  "pharmacy", "hospital", "supermarket", "shopping", "bakery", "hotel", "parking",
-  "park", "playground", "gym", "cinema", "attraction", "museum", "hairdresser",
-  "toilets", "library", "school", "station",
+  "restaurant",
+  "cafe",
+  "bar",
+  "fast_food",
+  "fuel",
+  "charging",
+  "atm",
+  "bank",
+  "pharmacy",
+  "hospital",
+  "supermarket",
+  "shopping",
+  "bakery",
+  "hotel",
+  "parking",
+  "park",
+  "playground",
+  "gym",
+  "cinema",
+  "attraction",
+  "museum",
+  "hairdresser",
+  "toilets",
+  "library",
+  "school",
+  "station",
 ])
 const ALIASES = {
-  coffee: "cafe", cafes: "cafe", cafés: "cafe", food: "restaurant", eat: "restaurant",
-  restaurants: "restaurant", gas: "fuel", petrol: "fuel", tankstelle: "fuel",
-  ev: "charging", charger: "charging", cash: "atm", atms: "atm", cashpoint: "atm",
-  chemist: "pharmacy", drugstore: "pharmacy", apotheke: "pharmacy", groceries: "supermarket",
-  grocery: "supermarket", supermarkt: "supermarket", shop: "shopping", shops: "shopping",
-  store: "shopping", mall: "shopping", hotels: "hotel", hostel: "hotel", parks: "park",
-  garden: "park", gyms: "gym", fitness: "gym", pub: "bar", pubs: "bar", beer: "bar",
-  bars: "bar", drinks: "bar", bakeries: "bakery", bread: "bakery", er: "hospital",
-  emergency: "hospital", krankenhaus: "hospital", parking: "parking", parkplatz: "parking",
-  toilet: "toilets", wc: "toilets", restroom: "toilets", barber: "hairdresser",
-  salon: "hairdresser", friseur: "hairdresser", movie: "cinema", movies: "cinema",
-  kino: "cinema", cinemas: "cinema", museums: "museum", sights: "attraction",
-  hospitals: "hospital", takeaway: "fast_food", imbiss: "fast_food", hotels_de: "hotel",
+  coffee: "cafe",
+  cafes: "cafe",
+  cafés: "cafe",
+  food: "restaurant",
+  eat: "restaurant",
+  restaurants: "restaurant",
+  gas: "fuel",
+  petrol: "fuel",
+  tankstelle: "fuel",
+  ev: "charging",
+  charger: "charging",
+  cash: "atm",
+  atms: "atm",
+  cashpoint: "atm",
+  chemist: "pharmacy",
+  drugstore: "pharmacy",
+  apotheke: "pharmacy",
+  groceries: "supermarket",
+  grocery: "supermarket",
+  supermarkt: "supermarket",
+  shop: "shopping",
+  shops: "shopping",
+  store: "shopping",
+  mall: "shopping",
+  hotels: "hotel",
+  hostel: "hotel",
+  parks: "park",
+  garden: "park",
+  gyms: "gym",
+  fitness: "gym",
+  pub: "bar",
+  pubs: "bar",
+  beer: "bar",
+  bars: "bar",
+  drinks: "bar",
+  bakeries: "bakery",
+  bread: "bakery",
+  er: "hospital",
+  emergency: "hospital",
+  krankenhaus: "hospital",
+  parking: "parking",
+  parkplatz: "parking",
+  toilet: "toilets",
+  wc: "toilets",
+  restroom: "toilets",
+  barber: "hairdresser",
+  salon: "hairdresser",
+  friseur: "hairdresser",
+  movie: "cinema",
+  movies: "cinema",
+  kino: "cinema",
+  cinemas: "cinema",
+  museums: "museum",
+  sights: "attraction",
+  hospitals: "hospital",
+  takeaway: "fast_food",
+  imbiss: "fast_food",
+  hotels_de: "hotel",
 }
 const CUISINES = new Set([
-  "pizza", "sushi", "burger", "burgers", "kebab", "indian", "italian", "chinese",
-  "thai", "japanese", "mexican", "greek", "turkish", "korean", "vietnamese", "ramen",
-  "steak", "seafood", "tapas", "vegan", "vegetarian", "falafel", "doner", "döner", "asian",
+  "pizza",
+  "sushi",
+  "burger",
+  "burgers",
+  "kebab",
+  "indian",
+  "italian",
+  "chinese",
+  "thai",
+  "japanese",
+  "mexican",
+  "greek",
+  "turkish",
+  "korean",
+  "vietnamese",
+  "ramen",
+  "steak",
+  "seafood",
+  "tapas",
+  "vegan",
+  "vegetarian",
+  "falafel",
+  "doner",
+  "döner",
+  "asian",
 ])
 
 export default class extends Controller {
-  static targets = ["input", "results", "clear", "panel", "chips", "quick", "searchArea"]
+  static targets = [
+    "input",
+    "results",
+    "clear",
+    "panel",
+    "chips",
+    "quick",
+    "searchArea",
+  ]
   static values = { apiKey: String }
 
   connect() {
@@ -48,7 +145,9 @@ export default class extends Controller {
     this._active = -1
     this._shortcuts = []
     this._lastPoi = null // {mode:'category'|'keyword', value, lat, lon} for "search this area"
-    this._onDocClick = (e) => { if (!this.element.contains(e.target)) this.close() }
+    this._onDocClick = (e) => {
+      if (!this.element.contains(e.target)) this.close()
+    }
     this._onMove = () => this.maybeShowArea()
     document.addEventListener("click", this._onDocClick)
     this.loadShortcuts()
@@ -57,7 +156,11 @@ export default class extends Controller {
 
   disconnect() {
     document.removeEventListener("click", this._onDocClick)
-    try { this.map?.off("moveend", this._onMove) } catch (e) { /* noop */ }
+    try {
+      this.map?.off("moveend", this._onMove)
+    } catch (e) {
+      /* noop */
+    }
     clearTimeout(this._debounce)
     this.clearPins()
   }
@@ -66,12 +169,17 @@ export default class extends Controller {
   bindMap() {
     if (this._bound) return
     const m = this.map
-    if (!m) { setTimeout(() => this.bindMap(), 300); return }
+    if (!m) {
+      setTimeout(() => this.bindMap(), 300)
+      return
+    }
     m.on("moveend", this._onMove)
     this._bound = true
   }
 
-  get map() { return window.dawarichMap }
+  get map() {
+    return window.dawarichMap
+  }
 
   // --- open / close ---
   onFocus() {
@@ -88,7 +196,9 @@ export default class extends Controller {
     this.clearChipState()
   }
 
-  dateFloat() { return document.querySelector(".map-date-float") }
+  dateFloat() {
+    return document.querySelector(".map-date-float")
+  }
 
   // Empty-state: quick shortcuts + recents, then chips, no result list.
   showDiscovery() {
@@ -98,7 +208,9 @@ export default class extends Controller {
     this.resultsTarget.innerHTML = ""
   }
 
-  hideQuick() { if (this.hasQuickTarget) this.quickTarget.hidden = true }
+  hideQuick() {
+    if (this.hasQuickTarget) this.quickTarget.hidden = true
+  }
 
   // --- text search ---
   onInput() {
@@ -106,7 +218,11 @@ export default class extends Controller {
     this.clearTarget.hidden = q.length === 0
     this.clearChipState()
     clearTimeout(this._debounce)
-    if (q.length < 2) { this.panelTarget.hidden = false; this.showDiscovery(); return }
+    if (q.length < 2) {
+      this.panelTarget.hidden = false
+      this.showDiscovery()
+      return
+    }
     this.hideQuick()
     this.chipsTarget.hidden = true
     this.renderLoading()
@@ -131,17 +247,33 @@ export default class extends Controller {
         `/api/v1/resolve_link?api_key=${encodeURIComponent(this.apiKeyValue)}&url=${encodeURIComponent(q.trim())}`,
         { signal: ctrl.signal },
       )
-      if (!res.ok) return this.renderEmpty("Couldn't read that link — is it complete?")
+      if (!res.ok)
+        return this.renderEmpty("Couldn't read that link — is it complete?")
       const p = await res.json()
-      if (p.lat == null) return this.renderEmpty("Couldn't read that link — is it complete?")
-      this.inputTarget.value = p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`
+      if (p.lat == null)
+        return this.renderEmpty("Couldn't read that link — is it complete?")
+      this.inputTarget.value =
+        p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`
       this.close()
       this.map?.easeTo({ center: [p.lon, p.lat], zoom: 17 })
-      document.dispatchEvent(new CustomEvent("place-sheet:open", {
-        detail: { name: p.name || "Shared place", address: "", lat: p.lat, lon: p.lon, type: "", tags: [] },
-      }))
+      document.dispatchEvent(
+        new CustomEvent("place-sheet:open", {
+          detail: {
+            name: p.name || "Shared place",
+            address: "",
+            lat: p.lat,
+            lon: p.lon,
+            type: "",
+            tags: [],
+          },
+        }),
+      )
     } catch (e) {
-      this.renderEmpty(e.name === "AbortError" ? "Link lookup timed out" : "Couldn't read that link")
+      this.renderEmpty(
+        e.name === "AbortError"
+          ? "Link lookup timed out"
+          : "Couldn't read that link",
+      )
     } finally {
       clearTimeout(timer)
     }
@@ -153,13 +285,19 @@ export default class extends Controller {
     // If the query reads like a category/keyword ("pizza", "gym", "hospital"),
     // also fetch nearby POIs and show them first — Google-style keyword search.
     const cat = this.looksCategorical(q)
-    if (!cat) { this._lastPoi = null; this.hideArea() }
+    if (!cat) {
+      this._lastPoi = null
+      this.hideArea()
+    }
     const tasks = [this.searchSaved(q), this.searchGeocoder(q)]
     if (cat) tasks.push(this.fetchKeyword(cat, q))
     const [saved, geo, poi = []] = await Promise.all(tasks)
     if (this.inputTarget.value.trim() !== q) return // raced a newer query
     const list = [...saved, ...poi, ...geo]
-    if (!list.length) { this.clearPins(); return this.renderEmpty("No matches") }
+    if (!list.length) {
+      this.clearPins()
+      return this.renderEmpty("No matches")
+    }
     this.renderList(list, q)
   }
 
@@ -172,7 +310,8 @@ export default class extends Controller {
     if (CAT_KEYS.has(sing)) return { category: sing }
     if (ALIASES[t]) return { category: ALIASES[t] }
     if (ALIASES[sing]) return { category: ALIASES[sing] }
-    if (t.split(/\s+/).some((w) => CUISINES.has(w)) || CUISINES.has(t)) return { q: true }
+    if (t.split(/\s+/).some((w) => CUISINES.has(w)) || CUISINES.has(t))
+      return { q: true }
     return null
   }
 
@@ -180,33 +319,56 @@ export default class extends Controller {
   async fetchKeyword(cat, q) {
     if (!this.map) return []
     const c = this.map.getCenter()
-    this._lastPoi = { mode: cat.category ? "category" : "keyword", value: cat.category || q, lat: c.lat, lon: c.lng }
+    this._lastPoi = {
+      mode: cat.category ? "category" : "keyword",
+      value: cat.category || q,
+      lat: c.lat,
+      lon: c.lng,
+    }
     this.hideArea()
     try {
       const openParam = this._openNow ? "&open_now=true" : ""
       const bbox = this.viewBbox()
       const bboxParam = bbox ? `&bbox=${encodeURIComponent(bbox)}` : ""
-      const p = cat.category ? `category=${encodeURIComponent(cat.category)}` : `q=${encodeURIComponent(q)}`
-      const res = await fetch(`/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&${p}&limit=24${openParam}${bboxParam}`)
+      const p = cat.category
+        ? `category=${encodeURIComponent(cat.category)}`
+        : `q=${encodeURIComponent(q)}`
+      const res = await fetch(
+        `/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&${p}&limit=24${openParam}${bboxParam}`,
+      )
       if (!res.ok) return []
       const data = await res.json()
-      return (data.results || []).map((r) => ({
-        name: r.name, address: r.address || "", type: r.category || cat.category || "",
-        lat: r.lat, lon: r.lon, osm_type: r.osm_type, osm_id: r.osm_id,
-        distance_m: r.distance_m, open_now: r.open_now,
-      })).filter((r) => r.lat != null && r.lon != null)
-    } catch (e) { return [] }
+      return (data.results || [])
+        .map((r) => ({
+          name: r.name,
+          address: r.address || "",
+          type: r.category || cat.category || "",
+          lat: r.lat,
+          lon: r.lon,
+          osm_type: r.osm_type,
+          osm_id: r.osm_id,
+          distance_m: r.distance_m,
+          open_now: r.open_now,
+        }))
+        .filter((r) => r.lat != null && r.lon != null)
+    } catch (e) {
+      return []
+    }
   }
 
   async searchSaved(q) {
     try {
-      const res = await fetch(`/api/v1/places?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`)
+      const res = await fetch(
+        `/api/v1/places?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+      )
       if (!res.ok) return []
       const data = await res.json()
       return (Array.isArray(data) ? data : [])
         .filter((p) => p.latitude != null && p.longitude != null)
         .map((p) => this.fromSaved(p))
-    } catch (e) { return [] }
+    } catch (e) {
+      return []
+    }
   }
 
   fromSaved(p) {
@@ -214,27 +376,37 @@ export default class extends Controller {
       name: p.name,
       address: p.tags?.[0]?.name || p.note || "Saved place",
       type: p.tags?.[0]?.name || "saved",
-      lat: p.latitude, lon: p.longitude,
-      savedPlaceId: p.id, tags: p.tags || [], color: p.color,
-      icon: p.icon || p.tags?.[0]?.icon, saved: true,
+      lat: p.latitude,
+      lon: p.longitude,
+      savedPlaceId: p.id,
+      tags: p.tags || [],
+      color: p.color,
+      icon: p.icon || p.tags?.[0]?.icon,
+      saved: true,
     }
   }
 
   async searchGeocoder(q) {
     try {
-      const res = await fetch(`/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`)
+      const res = await fetch(
+        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+      )
       if (!res.ok) return []
       const data = await res.json()
-      return (data.suggestions || []).map((s) => ({
-        name: s.name,
-        address: s.address || s.display_name || "",
-        type: s.type || "",
-        lat: s.coordinates?.[0],
-        lon: s.coordinates?.[1],
-        osm_type: s.osm_type,
-        osm_id: s.osm_id,
-      })).filter((s) => s.lat != null && s.lon != null)
-    } catch (e) { return [] }
+      return (data.suggestions || [])
+        .map((s) => ({
+          name: s.name,
+          address: s.address || s.display_name || "",
+          type: s.type || "",
+          lat: s.coordinates?.[0],
+          lon: s.coordinates?.[1],
+          osm_type: s.osm_type,
+          osm_id: s.osm_id,
+        }))
+        .filter((s) => s.lat != null && s.lon != null)
+    } catch (e) {
+      return []
+    }
   }
 
   // --- category (nearby) search ---
@@ -242,7 +414,10 @@ export default class extends Controller {
     const btn = e.currentTarget
     const cat = btn?.dataset?.category
     if (!cat) return
-    if (this._lastCategory === cat && btn.getAttribute("aria-pressed") === "true") {
+    if (
+      this._lastCategory === cat &&
+      btn.getAttribute("aria-pressed") === "true"
+    ) {
       btn.setAttribute("aria-pressed", "false")
       this._lastCategory = null
       this._lastPoi = null
@@ -251,7 +426,9 @@ export default class extends Controller {
       this.showDiscovery()
       return
     }
-    this.chipsTarget.querySelectorAll("[data-category]").forEach((c) => c.setAttribute("aria-pressed", c === btn ? "true" : "false"))
+    this.chipsTarget.querySelectorAll("[data-category]").forEach((c) => {
+      c.setAttribute("aria-pressed", c === btn ? "true" : "false")
+    })
     this.hideQuick()
     this.runCategory(cat)
   }
@@ -267,21 +444,28 @@ export default class extends Controller {
       const openParam = this._openNow ? "&open_now=true" : ""
       const bbox = this.viewBbox()
       const bboxParam = bbox ? `&bbox=${encodeURIComponent(bbox)}` : ""
-      const res = await fetch(`/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&category=${encodeURIComponent(cat)}&limit=30${openParam}${bboxParam}`)
+      const res = await fetch(
+        `/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&category=${encodeURIComponent(cat)}&limit=30${openParam}${bboxParam}`,
+      )
       if (!res.ok) return this.renderEmpty("Nearby unavailable")
       const data = await res.json()
-      const list = (data.results || []).map((r) => ({
-        name: r.name,
-        address: r.address || "",
-        type: r.category || cat,
-        lat: r.lat,
-        lon: r.lon,
-        osm_type: r.osm_type,
-        osm_id: r.osm_id,
-        distance_m: r.distance_m,
-        open_now: r.open_now,
-      })).filter((r) => r.lat != null && r.lon != null)
-      if (!list.length) { this.clearPins(); return this.renderEmpty("Nothing found nearby") }
+      const list = (data.results || [])
+        .map((r) => ({
+          name: r.name,
+          address: r.address || "",
+          type: r.category || cat,
+          lat: r.lat,
+          lon: r.lon,
+          osm_type: r.osm_type,
+          osm_id: r.osm_id,
+          distance_m: r.distance_m,
+          open_now: r.open_now,
+        }))
+        .filter((r) => r.lat != null && r.lon != null)
+      if (!list.length) {
+        this.clearPins()
+        return this.renderEmpty("Nothing found nearby")
+      }
       this.renderList(list)
     } catch (err) {
       this.renderEmpty("Nearby search failed")
@@ -302,16 +486,30 @@ export default class extends Controller {
   }
 
   maybeShowArea() {
-    if (!this._lastPoi || !this.map) { this.hideArea(); return }
+    if (!this._lastPoi || !this.map) {
+      this.hideArea()
+      return
+    }
     const c = this.map.getCenter()
-    const moved = this.haversine(c.lat, c.lng, this._lastPoi.lat, this._lastPoi.lon)
+    const moved = this.haversine(
+      c.lat,
+      c.lng,
+      this._lastPoi.lat,
+      this._lastPoi.lon,
+    )
     const b = this.map.getBounds()
-    const half = this.haversine(b.getNorth(), b.getWest(), b.getSouth(), b.getEast()) / 2
-    if (moved > half * 0.45) this.showArea(); else this.hideArea()
+    const half =
+      this.haversine(b.getNorth(), b.getWest(), b.getSouth(), b.getEast()) / 2
+    if (moved > half * 0.45) this.showArea()
+    else this.hideArea()
   }
 
-  showArea() { if (this.hasSearchAreaTarget) this.searchAreaTarget.hidden = false }
-  hideArea() { if (this.hasSearchAreaTarget) this.searchAreaTarget.hidden = true }
+  showArea() {
+    if (this.hasSearchAreaTarget) this.searchAreaTarget.hidden = false
+  }
+  hideArea() {
+    if (this.hasSearchAreaTarget) this.searchAreaTarget.hidden = true
+  }
 
   // Current viewport as "south,west,north,east" for search-in-view. The backend
   // searches the whole box (and ignores it if it's too large), so what you see
@@ -323,9 +521,13 @@ export default class extends Controller {
   }
 
   haversine(lat1, lon1, lat2, lon2) {
-    const R = 6371000, rad = Math.PI / 180
-    const dlat = (lat2 - lat1) * rad, dlon = (lon2 - lon1) * rad
-    const a = Math.sin(dlat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dlon / 2) ** 2
+    const R = 6371000,
+      rad = Math.PI / 180
+    const dlat = (lat2 - lat1) * rad,
+      dlon = (lon2 - lon1) * rad
+    const a =
+      Math.sin(dlat / 2) ** 2 +
+      Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dlon / 2) ** 2
     return 2 * R * Math.asin(Math.sqrt(a))
   }
 
@@ -354,7 +556,9 @@ export default class extends Controller {
     this.resultsTarget.innerHTML = top + rows
     this.resultsTarget.querySelectorAll(".map-search__row").forEach((el) => {
       if (el.hasAttribute("data-content-action")) {
-        el.addEventListener("click", () => this.contentSearch(this.inputTarget.value.trim()))
+        el.addEventListener("click", () =>
+          this.contentSearch(this.inputTarget.value.trim()),
+        )
       } else {
         el.addEventListener("click", () => this.choose(Number(el.dataset.idx)))
       }
@@ -379,14 +583,24 @@ export default class extends Controller {
       const openParam = this._openNow ? "&open_now=true" : ""
       const bbox = this.viewBbox()
       const bboxParam = bbox ? `&bbox=${encodeURIComponent(bbox)}` : ""
-      const res = await fetch(`/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&q=${encodeURIComponent(q)}&limit=30${openParam}${bboxParam}`)
+      const res = await fetch(
+        `/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&q=${encodeURIComponent(q)}&limit=30${openParam}${bboxParam}`,
+      )
       if (!res.ok) return this.renderEmpty("Nothing found nearby")
       const data = await res.json()
-      const list = (data.results || []).map((r) => ({
-        name: r.name, address: r.address || "", type: r.category || "",
-        lat: r.lat, lon: r.lon, osm_type: r.osm_type, osm_id: r.osm_id,
-        distance_m: r.distance_m, open_now: r.open_now,
-      })).filter((r) => r.lat != null && r.lon != null)
+      const list = (data.results || [])
+        .map((r) => ({
+          name: r.name,
+          address: r.address || "",
+          type: r.category || "",
+          lat: r.lat,
+          lon: r.lon,
+          osm_type: r.osm_type,
+          osm_id: r.osm_id,
+          distance_m: r.distance_m,
+          open_now: r.open_now,
+        }))
+        .filter((r) => r.lat != null && r.lon != null)
       if (!list.length) {
         this.clearPins()
         // Nothing in view — fall back to the geocoder before giving up, so a
@@ -397,13 +611,18 @@ export default class extends Controller {
         // lookalike noise is worse than an honest empty state.
         const geo = await this.searchGeocoder(q)
         const stem = q.toLowerCase().slice(0, 4)
-        const plausible = geo.some((g) => (g.name || "").toLowerCase().startsWith(stem))
-        if (geo.length && plausible) return this.renderList(geo, null, `Further away · ${q}`)
+        const plausible = geo.some((g) =>
+          (g.name || "").toLowerCase().startsWith(stem),
+        )
+        if (geo.length && plausible)
+          return this.renderList(geo, null, `Further away · ${q}`)
         return this.renderEmpty(`No places matching “${q}” nearby`)
       }
       const smart = String(data.category || "").startsWith("ai:")
       this.renderList(list, null, `${smart ? "✨ " : ""}Nearby · ${q}`)
-    } catch (e) { this.renderEmpty("Search failed") }
+    } catch (e) {
+      this.renderEmpty("Search failed")
+    }
   }
 
   rowHTML(s, i, q) {
@@ -442,16 +661,25 @@ export default class extends Controller {
   renderQuick() {
     if (!this.hasQuickTarget) return
     const recents = this.recents()
-    if (!this._shortcuts.length && !recents.length) { this.quickTarget.hidden = true; return }
-    const sc = this._shortcuts.map((s) => `
+    if (!this._shortcuts.length && !recents.length) {
+      this.quickTarget.hidden = true
+      return
+    }
+    const sc = this._shortcuts
+      .map(
+        (s) => `
       <button type="button" class="map-search__quick-row" data-kind="shortcut" data-id="${s.savedPlaceId}">
         ${this.rowDot(s)}
         <span class="map-search__row-text">
           <span class="map-search__row-name">${this.esc(s.name)}</span>
           <span class="map-search__row-sub">${this.esc(s.address || "")}</span>
         </span>
-      </button>`).join("")
-    const rc = recents.map((s, i) => `
+      </button>`,
+      )
+      .join("")
+    const rc = recents
+      .map(
+        (s, i) => `
       <button type="button" class="map-search__quick-row" data-kind="recent" data-ridx="${i}">
         <span class="map-search__row-dot map-search__row-dot--ghost">🕘</span>
         <span class="map-search__row-text">
@@ -459,35 +687,57 @@ export default class extends Controller {
           <span class="map-search__row-sub">${this.esc(s.address || "")}</span>
         </span>
         <span class="map-search__recent-del" data-ridx="${i}" aria-label="Remove">✕</span>
-      </button>`).join("")
+      </button>`,
+      )
+      .join("")
     this.quickTarget.innerHTML = sc + rc
     this.quickTarget.hidden = false
-    this.quickTarget.querySelectorAll(".map-search__quick-row").forEach((el) => {
-      el.addEventListener("click", (e) => {
-        if (e.target.classList.contains("map-search__recent-del")) {
-          e.stopPropagation()
-          this.removeRecent(Number(e.target.dataset.ridx)); this.renderQuick(); return
-        }
-        if (el.dataset.kind === "recent") this.chooseItem(this.recents()[Number(el.dataset.ridx)])
-        else this.chooseItem(this._shortcuts.find((s) => String(s.savedPlaceId) === el.dataset.id))
+    this.quickTarget
+      .querySelectorAll(".map-search__quick-row")
+      .forEach((el) => {
+        el.addEventListener("click", (e) => {
+          if (e.target.classList.contains("map-search__recent-del")) {
+            e.stopPropagation()
+            this.removeRecent(Number(e.target.dataset.ridx))
+            this.renderQuick()
+            return
+          }
+          if (el.dataset.kind === "recent")
+            this.chooseItem(this.recents()[Number(el.dataset.ridx)])
+          else
+            this.chooseItem(
+              this._shortcuts.find(
+                (s) => String(s.savedPlaceId) === el.dataset.id,
+              ),
+            )
+        })
       })
-    })
   }
 
-  choose(idx) { this.chooseItem(this._items[idx]) }
+  choose(idx) {
+    this.chooseItem(this._items[idx])
+  }
 
   chooseItem(s) {
     if (!s) return
     this.inputTarget.value = s.name
     this.pushRecent(s)
     this.close()
-    document.dispatchEvent(new CustomEvent("place-sheet:open", {
-      detail: {
-        name: s.name, address: s.address, lat: s.lat, lon: s.lon,
-        type: s.type, osm_type: s.osm_type, osm_id: s.osm_id,
-        savedPlaceId: s.savedPlaceId || null, tags: s.tags || [],
-      },
-    }))
+    document.dispatchEvent(
+      new CustomEvent("place-sheet:open", {
+        detail: {
+          name: s.name,
+          address: s.address,
+          lat: s.lat,
+          lon: s.lon,
+          type: s.type,
+          osm_type: s.osm_type,
+          osm_id: s.osm_id,
+          savedPlaceId: s.savedPlaceId || null,
+          tags: s.tags || [],
+        },
+      }),
+    )
     this.highlightPin(s)
     // Camera move is owned by the place sheet's open() (sheet-aware padding).
   }
@@ -503,7 +753,11 @@ export default class extends Controller {
   }
 
   clearChipState() {
-    this.chipsTarget?.querySelectorAll('[data-category][aria-pressed="true"]').forEach((c) => c.setAttribute("aria-pressed", "false"))
+    this.chipsTarget
+      ?.querySelectorAll('[data-category][aria-pressed="true"]')
+      .forEach((c) => {
+        c.setAttribute("aria-pressed", "false")
+      })
   }
 
   onKeydown(e) {
@@ -512,19 +766,30 @@ export default class extends Controller {
       e.preventDefault()
       // Highlighted a result → open it. Otherwise treat the text as a content
       // search ("bed linen" → nearby shops), like Google's Enter behaviour.
-      if (this._active >= 0 && this._items[this._active]) return this.choose(this._active)
+      if (this._active >= 0 && this._items[this._active])
+        return this.choose(this._active)
       const q = this.inputTarget.value.trim()
       if (q.length >= 2) return this.contentSearch(q)
       return
     }
     if (!this._items.length || this.resultsTarget.hidden) return
-    if (e.key === "ArrowDown") { e.preventDefault(); this._active = (this._active + 1) % this._items.length; this.highlight() }
-    else if (e.key === "ArrowUp") { e.preventDefault(); this._active = (this._active - 1 + this._items.length) % this._items.length; this.highlight() }
+    if (e.key === "ArrowDown") {
+      e.preventDefault()
+      this._active = (this._active + 1) % this._items.length
+      this.highlight()
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault()
+      this._active =
+        (this._active - 1 + this._items.length) % this._items.length
+      this.highlight()
+    }
   }
 
   highlight() {
     const rows = this.resultsTarget.querySelectorAll(".map-search__row")
-    rows.forEach((el, i) => el.setAttribute("aria-selected", i === this._active ? "true" : "false"))
+    rows.forEach((el, i) => {
+      el.setAttribute("aria-selected", i === this._active ? "true" : "false")
+    })
     rows[this._active]?.scrollIntoView({ block: "nearest" })
   }
 
@@ -533,36 +798,52 @@ export default class extends Controller {
     if (!this.map) return
     const fc = {
       type: "FeatureCollection",
-      features: list.filter((s) => s.lat != null && s.lon != null).map((s, i) => ({
-        type: "Feature", geometry: { type: "Point", coordinates: [s.lon, s.lat] },
-        properties: { idx: i, sel: 0 },
-      })),
+      features: list
+        .filter((s) => s.lat != null && s.lon != null)
+        .map((s, i) => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [s.lon, s.lat] },
+          properties: { idx: i, sel: 0 },
+        })),
     }
     this._pinData = fc
     const src = this.map.getSource(RESULT_SRC)
-    if (src) { src.setData(fc); return }
+    if (src) {
+      src.setData(fc)
+      return
+    }
     this.map.addSource(RESULT_SRC, { type: "geojson", data: fc })
     this.map.addLayer({
-      id: `${RESULT_SRC}-halo`, type: "circle", source: RESULT_SRC,
+      id: `${RESULT_SRC}-halo`,
+      type: "circle",
+      source: RESULT_SRC,
       paint: {
         "circle-radius": ["case", ["==", ["get", "sel"], 1], 10, 7],
-        "circle-color": "#ea4335", "circle-opacity": 0.18,
+        "circle-color": "#ea4335",
+        "circle-opacity": 0.18,
       },
     })
     this.map.addLayer({
-      id: `${RESULT_SRC}-dot`, type: "circle", source: RESULT_SRC,
+      id: `${RESULT_SRC}-dot`,
+      type: "circle",
+      source: RESULT_SRC,
       paint: {
         "circle-radius": ["case", ["==", ["get", "sel"], 1], 6.5, 5],
         "circle-color": "#ea4335",
-        "circle-stroke-color": "#ffffff", "circle-stroke-width": 2,
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 2,
       },
     })
     this.map.on("click", `${RESULT_SRC}-dot`, (e) => {
       const idx = e.features?.[0]?.properties?.idx
       if (idx != null) this.choose(Number(idx))
     })
-    this.map.on("mouseenter", `${RESULT_SRC}-dot`, () => { this.map.getCanvas().style.cursor = "pointer" })
-    this.map.on("mouseleave", `${RESULT_SRC}-dot`, () => { this.map.getCanvas().style.cursor = "" })
+    this.map.on("mouseenter", `${RESULT_SRC}-dot`, () => {
+      this.map.getCanvas().style.cursor = "pointer"
+    })
+    this.map.on("mouseleave", `${RESULT_SRC}-dot`, () => {
+      this.map.getCanvas().style.cursor = ""
+    })
   }
 
   highlightPin(s) {
@@ -570,8 +851,11 @@ export default class extends Controller {
     const data = this._pinData
     if (!src || !s || !data?.features) return
     data.features.forEach((f) => {
-      f.properties.sel = (Math.abs(f.geometry.coordinates[0] - s.lon) < 1e-7 &&
-        Math.abs(f.geometry.coordinates[1] - s.lat) < 1e-7) ? 1 : 0
+      f.properties.sel =
+        Math.abs(f.geometry.coordinates[0] - s.lon) < 1e-7 &&
+        Math.abs(f.geometry.coordinates[1] - s.lat) < 1e-7
+          ? 1
+          : 0
     })
     src.setData(data)
   }
@@ -583,41 +867,78 @@ export default class extends Controller {
         if (this.map.getLayer(id)) this.map.removeLayer(id)
       }
       if (this.map.getSource(RESULT_SRC)) this.map.removeSource(RESULT_SRC)
-    } catch (e) { /* noop */ }
+    } catch (e) {
+      /* noop */
+    }
     this._pinData = null
   }
 
   // --- recents (localStorage) ---
   recents() {
-    try { return JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]") } catch (e) { return [] }
+    try {
+      return JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]")
+    } catch (e) {
+      return []
+    }
   }
 
   pushRecent(s) {
     if (!s?.name) return
-    const slim = { name: s.name, address: s.address, lat: s.lat, lon: s.lon, type: s.type, osm_type: s.osm_type, osm_id: s.osm_id }
-    const key = (x) => `${x.name}|${(x.lat || 0).toFixed(4)},${(x.lon || 0).toFixed(4)}`
-    const next = [slim, ...this.recents().filter((r) => key(r) !== key(slim))].slice(0, 6)
-    try { localStorage.setItem(RECENTS_KEY, JSON.stringify(next)) } catch (e) { /* noop */ }
+    const slim = {
+      name: s.name,
+      address: s.address,
+      lat: s.lat,
+      lon: s.lon,
+      type: s.type,
+      osm_type: s.osm_type,
+      osm_id: s.osm_id,
+    }
+    const key = (x) =>
+      `${x.name}|${(x.lat || 0).toFixed(4)},${(x.lon || 0).toFixed(4)}`
+    const next = [
+      slim,
+      ...this.recents().filter((r) => key(r) !== key(slim)),
+    ].slice(0, 6)
+    try {
+      localStorage.setItem(RECENTS_KEY, JSON.stringify(next))
+    } catch (e) {
+      /* noop */
+    }
   }
 
   removeRecent(i) {
-    const r = this.recents(); r.splice(i, 1)
-    try { localStorage.setItem(RECENTS_KEY, JSON.stringify(r)) } catch (e) { /* noop */ }
+    const r = this.recents()
+    r.splice(i, 1)
+    try {
+      localStorage.setItem(RECENTS_KEY, JSON.stringify(r))
+    } catch (e) {
+      /* noop */
+    }
   }
 
   // Home/Work/Favourite saved places → empty-state shortcuts.
   async loadShortcuts() {
     try {
-      const res = await fetch(`/api/v1/places?filter=tagged&api_key=${encodeURIComponent(this.apiKeyValue)}`)
+      const res = await fetch(
+        `/api/v1/places?filter=tagged&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+      )
       if (!res.ok) return
       const data = await res.json()
       const want = ["Home", "Work", "Favourite"]
       this._shortcuts = (Array.isArray(data) ? data : [])
-        .filter((p) => p.latitude != null && p.tags?.some((t) => want.includes(t.name)))
-        .sort((a, b) => want.indexOf(a.tags[0]?.name) - want.indexOf(b.tags[0]?.name))
+        .filter(
+          (p) =>
+            p.latitude != null && p.tags?.some((t) => want.includes(t.name)),
+        )
+        .sort(
+          (a, b) =>
+            want.indexOf(a.tags[0]?.name) - want.indexOf(b.tags[0]?.name),
+        )
         .slice(0, 3)
         .map((p) => this.fromSaved(p))
-    } catch (e) { /* noop */ }
+    } catch (e) {
+      /* noop */
+    }
   }
 
   // --- bits ---
@@ -628,11 +949,15 @@ export default class extends Controller {
     return `<span class="map-search__row-dot">${this.glyph(s.type)}</span>`
   }
 
-  fmtDist(m) { return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km` }
+  fmtDist(m) {
+    return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`
+  }
 
   openBadge(open) {
-    if (open === true) return `<span style="color:#16a34a;font-weight:600">Open</span> · `
-    if (open === false) return `<span style="color:#dc2626;font-weight:600">Closed</span> · `
+    if (open === true)
+      return `<span style="color:#16a34a;font-weight:600">Open</span> · `
+    if (open === false)
+      return `<span style="color:#dc2626;font-weight:600">Closed</span> · `
     return ""
   }
 
@@ -648,7 +973,8 @@ export default class extends Controller {
     const t = String(type || "").toLowerCase()
     if (/(restaurant|cafe|bar|food|pub|fast_food)/.test(t)) return "🍴"
     if (/(hotel|hostel|guest)/.test(t)) return "🛏️"
-    if (/(shop|store|supermarket|mall|convenience|pharmacy)/.test(t)) return "🛒"
+    if (/(shop|store|supermarket|mall|convenience|pharmacy)/.test(t))
+      return "🛒"
     if (/(fuel|gas)/.test(t)) return "⛽"
     if (/(atm|bank)/.test(t)) return "🏧"
     if (/(park|forest|garden|wood)/.test(t)) return "🌳"
@@ -668,6 +994,16 @@ export default class extends Controller {
   }
 
   esc(s) {
-    return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
+    return String(s ?? "").replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    )
   }
 }

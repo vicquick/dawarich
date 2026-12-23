@@ -6,9 +6,28 @@ import { attachSheetDrag } from "maps_maplibre/utils/sheet_drag"
 // place + actions (directions, save as starred, share). Pull the handle to expand.
 // Self-contained: failures here never break the core map.
 export default class extends Controller {
-  static targets = ["title", "address", "meta", "enrichment", "info", "directions", "categoryBtn", "tagPicker", "handle",
-    "startLabel", "endLabel", "endpointPicker", "endpointInput", "endpointResults", "waypoints"]
-  static values = { apiKey: String, starredTagId: { type: Number, default: 5 }, tags: { type: Array, default: [] } }
+  static targets = [
+    "title",
+    "address",
+    "meta",
+    "enrichment",
+    "info",
+    "directions",
+    "categoryBtn",
+    "tagPicker",
+    "handle",
+    "startLabel",
+    "endLabel",
+    "endpointPicker",
+    "endpointInput",
+    "endpointResults",
+    "waypoints",
+  ]
+  static values = {
+    apiKey: String,
+    starredTagId: { type: Number, default: 5 },
+    tags: { type: Array, default: [] },
+  }
 
   connect() {
     this.onSelected = (e) => this.open(e.detail?.location)
@@ -22,7 +41,8 @@ export default class extends Controller {
     document.addEventListener("directions:restore", this.onRestore)
     this.expanded = false
     this.backdrop = document.getElementById("place-sheet-backdrop")
-    if (this.backdrop) this.backdrop.addEventListener("click", () => this.close())
+    if (this.backdrop)
+      this.backdrop.addEventListener("click", () => this.close())
     this.setupDragHandle()
   }
 
@@ -41,11 +61,23 @@ export default class extends Controller {
   // In directions mode we release it and let directions_manager own the
   // camera (it already pads per-call for the route + sheet).
   syncPad() {
-    try { window.dawarichMapPadding?.set("place-sheet", "bottom", this.element.offsetHeight) } catch (_) { /* noop */ }
+    try {
+      window.dawarichMapPadding?.set(
+        "place-sheet",
+        "bottom",
+        this.element.offsetHeight,
+      )
+    } catch (_) {
+      /* noop */
+    }
   }
 
   clearPad() {
-    try { window.dawarichMapPadding?.clear("place-sheet") } catch (_) { /* noop */ }
+    try {
+      window.dawarichMapPadding?.clear("place-sheet")
+    } catch (_) {
+      /* noop */
+    }
   }
 
   hideBackdrop() {
@@ -75,7 +107,11 @@ export default class extends Controller {
       osmId: loc.osm_id || loc.osmId,
       savedPlaceId: loc.savedPlaceId || null,
       // Full tag set [{id,name,color,icon}] (server-ordered by priority).
-      tags: Array.isArray(loc.tags) ? loc.tags : (loc.tag ? [{ name: loc.tag, color: loc.tagColor }] : []),
+      tags: Array.isArray(loc.tags)
+        ? loc.tags
+        : loc.tag
+          ? [{ name: loc.tag, color: loc.tagColor }]
+          : [],
     }
     if (this.hasTagPickerTarget) this.hideTagPicker()
     this.editableName = !!loc.editableName
@@ -83,7 +119,9 @@ export default class extends Controller {
       this.titleTarget.textContent = this.place.name
       // Dropped pins: let the user label the place inline before saving.
       this.titleTarget.contentEditable = this.editableName ? "true" : "false"
-      this.titleTarget.style.outline = this.editableName ? "1px dashed rgba(128,128,128,.5)" : ""
+      this.titleTarget.style.outline = this.editableName
+        ? "1px dashed rgba(128,128,128,.5)"
+        : ""
       this.titleTarget.style.borderRadius = this.editableName ? "6px" : ""
       this.titleTarget.style.padding = this.editableName ? "0 4px" : ""
       if (this.editableName) {
@@ -94,12 +132,17 @@ export default class extends Controller {
         })
       }
     }
-    if (this.hasAddressTarget) this.addressTarget.textContent = this.place.address
+    if (this.hasAddressTarget)
+      this.addressTarget.textContent = this.place.address
     this.renderCategoryButton()
     if (this.hasMetaTarget) {
       const showType = this.place.tags.length ? "" : this.place.type
-      this.metaTarget.textContent = [showType, `${this.place.lat.toFixed(5)}, ${this.place.lon.toFixed(5)}`]
-        .filter(Boolean).join(" · ")
+      this.metaTarget.textContent = [
+        showType,
+        `${this.place.lat.toFixed(5)}, ${this.place.lon.toFixed(5)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     }
     if (this.hasEnrichmentTarget) this.enrichmentTarget.innerHTML = ""
     // Reset transient button states from a previous place.
@@ -124,8 +167,16 @@ export default class extends Controller {
   // Skipped for dropped pins (editableName) — you long-pressed that exact spot.
   flyToPlace() {
     const map = window.dawarichMap
-    if (!map || this.editableName || this.place.lat == null || this.place.lon == null) return
-    const sheetPx = Math.round(this.element?.offsetHeight || window.innerHeight * 0.34)
+    if (
+      !map ||
+      this.editableName ||
+      this.place.lat == null ||
+      this.place.lon == null
+    )
+      return
+    const sheetPx = Math.round(
+      this.element?.offsetHeight || window.innerHeight * 0.34,
+    )
     try {
       map.flyTo({
         center: [this.place.lon, this.place.lat],
@@ -134,7 +185,9 @@ export default class extends Controller {
         duration: 800,
         essential: true,
       })
-    } catch (e) { /* style/animation not ready — non-fatal */ }
+    } catch (e) {
+      /* style/animation not ready — non-fatal */
+    }
   }
 
   // Blue selection ring on the map for the active place (Google-style).
@@ -144,10 +197,22 @@ export default class extends Controller {
   highlightOnMap() {
     const map = window.dawarichMap
     if (!map || this.place.lat == null || this.place.lon == null) return
-    if (this.place.savedPlaceId != null) { this.clearHighlight(); return }
+    if (this.place.savedPlaceId != null) {
+      this.clearHighlight()
+      return
+    }
     const data = {
       type: "FeatureCollection",
-      features: [{ type: "Feature", geometry: { type: "Point", coordinates: [this.place.lon, this.place.lat] }, properties: {} }],
+      features: [
+        {
+          type: "Feature",
+          geometry: {
+            type: "Point",
+            coordinates: [this.place.lon, this.place.lat],
+          },
+          properties: {},
+        },
+      ],
     }
     try {
       if (map.getSource("place-highlight")) {
@@ -159,7 +224,17 @@ export default class extends Controller {
           type: "circle",
           source: "place-highlight",
           paint: {
-            "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 9, 15, 16, 18, 22],
+            "circle-radius": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              8,
+              9,
+              15,
+              16,
+              18,
+              22,
+            ],
             "circle-color": "#2563eb",
             "circle-opacity": 0.22,
             "circle-stroke-color": "#2563eb",
@@ -167,7 +242,9 @@ export default class extends Controller {
           },
         })
       }
-    } catch (e) { /* style not ready — non-fatal */ }
+    } catch (e) {
+      /* style not ready — non-fatal */
+    }
   }
 
   clearHighlight() {
@@ -175,7 +252,9 @@ export default class extends Controller {
     try {
       if (map?.getLayer("place-highlight")) map.removeLayer("place-highlight")
       if (map?.getSource("place-highlight")) map.removeSource("place-highlight")
-    } catch (e) { /* noop */ }
+    } catch (e) {
+      /* noop */
+    }
   }
 
   // --- split Save button: quick-save with the last-used category ---
@@ -187,7 +266,8 @@ export default class extends Controller {
     const activeIds = new Set(this.currentTagIds())
     return (this.tagsValue || []).filter((t) => {
       if (t.name === "Default list") return false
-      if ((t.name === "Home" || t.name === "Work") && !activeIds.has(t.id)) return false
+      if ((t.name === "Home" || t.name === "Work") && !activeIds.has(t.id))
+        return false
       return true
     })
   }
@@ -201,15 +281,26 @@ export default class extends Controller {
 
   lastSaveTag() {
     let id = null
-    try { id = Number(localStorage.getItem("dawarichLastSaveTag")) } catch (_) { /* noop */ }
+    try {
+      id = Number(localStorage.getItem("dawarichLastSaveTag"))
+    } catch (_) {
+      /* noop */
+    }
     const pool = this.quickTags()
-    return pool.find((t) => t.id === id) ||
+    return (
+      pool.find((t) => t.id === id) ||
       pool.find((t) => t.id === this.starredTagIdValue) ||
-      pool[0] || null
+      pool[0] ||
+      null
+    )
   }
 
   rememberSaveTag(tagId) {
-    try { localStorage.setItem("dawarichLastSaveTag", String(tagId)) } catch (_) { /* noop */ }
+    try {
+      localStorage.setItem("dawarichLastSaveTag", String(tagId))
+    } catch (_) {
+      /* noop */
+    }
   }
 
   // Main half of the split button: tag with the remembered category, or
@@ -228,7 +319,9 @@ export default class extends Controller {
     if (!this.hasCategoryBtnTarget) return
     const primary = this.place.tags[0] // server-ordered by priority
     const btn = this.categoryBtnTarget
-    const caret = this.element.querySelector('[data-place-sheet-target="categoryCaret"]')
+    const caret = this.element.querySelector(
+      '[data-place-sheet-target="categoryCaret"]',
+    )
     if (primary && primary.name) {
       // Saved: category icon + the word "Saved" — the icon says which list.
       btn.className = "btn btn-sm gap-1"
@@ -285,21 +378,35 @@ export default class extends Controller {
         style="border:1px solid ${color};color:${on ? "#fff" : color};background:${on ? color : "transparent"};
         border-radius:999px;padding:4px 10px;font-size:.75rem;font-weight:600;cursor:pointer;line-height:1.2">${this.esc(label)}</button>`
     let html = this.pickerTags()
-      .map((t) => chip(t.id, (t.icon ? t.icon + " " : "") + t.name, t.color || "#9ca3af", active.has(t.id)))
+      .map((t) =>
+        chip(
+          t.id,
+          (t.icon ? t.icon + " " : "") + t.name,
+          t.color || "#9ca3af",
+          active.has(t.id),
+        ),
+      )
       .join("")
     if (active.size) html += chip(0, "✕ None", "#9ca3af", false)
     this.tagPickerTarget.innerHTML = html
-    this.tagPickerTarget.querySelectorAll(".ps-tag-chip").forEach((el) =>
-      el.addEventListener("click", () => this.toggleTag(Number(el.dataset.tagId))))
+    this.tagPickerTarget.querySelectorAll(".ps-tag-chip").forEach((el) => {
+      el.addEventListener("click", () =>
+        this.toggleTag(Number(el.dataset.tagId)),
+      )
+    })
   }
 
   // Exclusive category: pick one (replace), or clear (None / tap the active one).
   async toggleTag(tagId) {
     const current = this.currentTagIds()
-    const ids = (tagId === 0 || (current.length === 1 && current[0] === tagId)) ? [] : [tagId]
+    const ids =
+      tagId === 0 || (current.length === 1 && current[0] === tagId)
+        ? []
+        : [tagId]
     // Remember the choice so the split button's one-tap save repeats it —
     // but only quick categories, never Home/Work.
-    if (ids.length && this.quickTags().some((t) => t.id === tagId)) this.rememberSaveTag(tagId)
+    if (ids.length && this.quickTags().some((t) => t.id === tagId))
+      this.rememberSaveTag(tagId)
     const data = await this.persistTags(ids)
     if (!data) return
     this.place.tags = Array.isArray(data.tags) ? data.tags : []
@@ -307,7 +414,11 @@ export default class extends Controller {
     this.renderCategoryButton()
     this.renderTagChips()
     // Surgically recolour just this marker — no full reload.
-    try { window.dawarichUpsertPlace?.(data) } catch (e) { /* updates on next load */ }
+    try {
+      window.dawarichUpsertPlace?.(data)
+    } catch (e) {
+      /* updates on next load */
+    }
   }
 
   // PATCH replaces the exact tag set (saved place); POST creates/dedupes + merges.
@@ -322,7 +433,12 @@ export default class extends Controller {
         method: saved ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          place: { name: this.place.name, latitude: this.place.lat, longitude: this.place.lon, tag_ids: tagIds },
+          place: {
+            name: this.place.name,
+            latitude: this.place.lat,
+            longitude: this.place.lon,
+            tag_ids: tagIds,
+          },
         }),
       })
       if (!res.ok) return null
@@ -352,20 +468,37 @@ export default class extends Controller {
       </div>`
     try {
       const params = new URLSearchParams({ api_key: this.apiKeyValue })
-      if (hasOsm) { params.set("osm_type", this.place.osmType); params.set("osm_id", this.place.osmId) }
-      if (hasCoords) { params.set("lat", this.place.lat); params.set("lon", this.place.lon) }
+      if (hasOsm) {
+        params.set("osm_type", this.place.osmType)
+        params.set("osm_id", this.place.osmId)
+      }
+      if (hasCoords) {
+        params.set("lat", this.place.lat)
+        params.set("lon", this.place.lon)
+      }
       if (this.place.name) params.set("name", this.place.name)
       const res = await fetch(`/api/v1/place_info?${params.toString()}`)
       if (this._enrichToken !== token) return // a newer place won the race
-      if (!res.ok) { this.enrichmentTarget.innerHTML = ""; return }
+      if (!res.ok) {
+        this.enrichmentTarget.innerHTML = ""
+        return
+      }
       const d = await res.json()
       if (this._enrichToken !== token) return
       const parts = []
-      if (d.open_now === true) parts.push(`<span style="color:#16a34a;font-weight:600">Open now</span>`)
-      else if (d.open_now === false) parts.push(`<span style="color:#dc2626;font-weight:600">Closed now</span>`)
+      if (d.open_now === true)
+        parts.push(
+          `<span style="color:#16a34a;font-weight:600">Open now</span>`,
+        )
+      else if (d.open_now === false)
+        parts.push(
+          `<span style="color:#dc2626;font-weight:600">Closed now</span>`,
+        )
       const hasWeek = Array.isArray(d.week_hours) && d.week_hours.length === 7
       if (d.today_hours) {
-        parts.push(`<span class="ps-hours-toggle" style="opacity:.8;cursor:${hasWeek ? "pointer" : "default"}">Today ${this.esc(d.today_hours)}${hasWeek ? " ▾" : ""}</span>`)
+        parts.push(
+          `<span class="ps-hours-toggle" style="opacity:.8;cursor:${hasWeek ? "pointer" : "default"}">Today ${this.esc(d.today_hours)}${hasWeek ? " ▾" : ""}</span>`,
+        )
       } else if (d.opening_hours) {
         // Raw OSM hours can be a long multi-rule string — Google never shows
         // that. Keep it only when it's short; otherwise show just the first rule.
@@ -384,7 +517,10 @@ export default class extends Controller {
       // Photos routed through our own proxy (SearXNG results) are an authed
       // API endpoint — carry the key like every other /api/v1 asset URL.
       for (const p of photos) {
-        if (typeof p.thumb === "string" && p.thumb.startsWith("/api/v1/photo_proxy")) {
+        if (
+          typeof p.thumb === "string" &&
+          p.thumb.startsWith("/api/v1/photo_proxy")
+        ) {
           p.thumb += `&api_key=${encodeURIComponent(this.apiKeyValue)}`
         }
       }
@@ -392,34 +528,58 @@ export default class extends Controller {
         const p = photos[0]
         html += `<a href="${this.esc(p.full || p.thumb)}" target="_blank" rel="noopener" style="display:block"><img src="${this.esc(p.thumb)}" alt="" loading="lazy" style="width:100%;max-height:170px;object-fit:cover;border-radius:12px;margin-bottom:10px" onerror="this.parentElement.remove()"></a>`
       } else if (photos.length > 1) {
-        const cells = photos.slice(0, 12).map((p) =>
-          `<a href="${this.esc(p.full || p.thumb)}" target="_blank" rel="noopener" title="${this.esc(p.credit || "")}" style="flex:0 0 auto;display:block"><img src="${this.esc(p.thumb)}" alt="" loading="lazy" style="height:112px;width:auto;max-width:170px;object-fit:cover;border-radius:11px;display:block" onerror="this.parentElement.remove()"></a>`,
-        ).join("")
+        const cells = photos
+          .slice(0, 12)
+          .map(
+            (p) =>
+              `<a href="${this.esc(p.full || p.thumb)}" target="_blank" rel="noopener" title="${this.esc(p.credit || "")}" style="flex:0 0 auto;display:block"><img src="${this.esc(p.thumb)}" alt="" loading="lazy" style="height:112px;width:auto;max-width:170px;object-fit:cover;border-radius:11px;display:block" onerror="this.parentElement.remove()"></a>`,
+          )
+          .join("")
         html += `<div style="display:flex;gap:7px;overflow-x:auto;margin-bottom:11px;scrollbar-width:none;-webkit-overflow-scrolling:touch">${cells}</div>`
       }
-      if (d.rating) html += `<div style="font-size:.85rem;margin-bottom:6px">⭐ <strong>${this.esc(String(d.rating))}</strong></div>`
-      if (parts.length) html += `<div style="font-size:.85rem;margin-bottom:8px">${parts.join(" · ")}</div>`
+      if (d.rating)
+        html += `<div style="font-size:.85rem;margin-bottom:6px">⭐ <strong>${this.esc(String(d.rating))}</strong></div>`
+      if (parts.length)
+        html += `<div style="font-size:.85rem;margin-bottom:8px">${parts.join(" · ")}</div>`
       // Full week hours (Mon-first), hidden until the toggle is tapped.
       if (hasWeek) {
-        const rows = d.week_hours.map((w) =>
-          `<div style="display:flex;justify-content:space-between;font-size:.8rem;padding:3px 0;${w.today ? "font-weight:700" : "opacity:.75"}">
-             <span>${this.esc(w.day)}</span><span>${this.esc(w.hours || "Closed")}</span></div>`).join("")
+        const rows = d.week_hours
+          .map(
+            (w) =>
+              `<div style="display:flex;justify-content:space-between;font-size:.8rem;padding:3px 0;${w.today ? "font-weight:700" : "opacity:.75"}">
+             <span>${this.esc(w.day)}</span><span>${this.esc(w.hours || "Closed")}</span></div>`,
+          )
+          .join("")
         html += `<div class="ps-week" hidden style="margin:-2px 0 10px;padding:6px 2px;border-top:1px solid rgba(128,128,128,.15)">${rows}</div>`
       }
       const links = []
-      if (d.phone) links.push(`<a href="tel:${this.esc(d.phone)}" class="btn btn-outline btn-sm gap-1">📞 Call</a>`)
-      if (d.website) links.push(`<a href="${this.esc(d.website)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm gap-1">🌐 Website</a>`)
-      if (links.length) html += `<div style="display:flex;gap:8px;flex-wrap:wrap">${links.join("")}</div>`
+      if (d.phone)
+        links.push(
+          `<a href="tel:${this.esc(d.phone)}" class="btn btn-outline btn-sm gap-1">📞 Call</a>`,
+        )
+      if (d.website)
+        links.push(
+          `<a href="${this.esc(d.website)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm gap-1">🌐 Website</a>`,
+        )
+      if (links.length)
+        html += `<div style="display:flex;gap:8px;flex-wrap:wrap">${links.join("")}</div>`
       if (d.description) {
         // Keep it to a short 2-line blurb — Google shows a snippet, not an essay.
-        const desc = d.description.length > 150 ? `${d.description.slice(0, 147).trimEnd()}…` : d.description
+        const desc =
+          d.description.length > 150
+            ? `${d.description.slice(0, 147).trimEnd()}…`
+            : d.description
         html += `<p style="font-size:.8rem;opacity:.72;margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${this.esc(desc)}</p>`
       }
-      if (d.cuisine) html += `<p style="font-size:.75rem;opacity:.6;margin-top:6px">${this.esc(d.cuisine.replace(/;/g, ", "))}</p>`
+      if (d.cuisine)
+        html += `<p style="font-size:.75rem;opacity:.6;margin-top:6px">${this.esc(d.cuisine.replace(/;/g, ", "))}</p>`
       this.enrichmentTarget.innerHTML = html
       const toggle = this.enrichmentTarget.querySelector(".ps-hours-toggle")
       const week = this.enrichmentTarget.querySelector(".ps-week")
-      if (toggle && week) toggle.addEventListener("click", () => { week.hidden = !week.hidden })
+      if (toggle && week)
+        toggle.addEventListener("click", () => {
+          week.hidden = !week.hidden
+        })
     } catch (e) {
       // Enrichment is best-effort — but never leave the skeleton spinning.
       if (this._enrichToken === token) this.enrichmentTarget.innerHTML = ""
@@ -427,24 +587,47 @@ export default class extends Controller {
   }
 
   esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
+    return String(s).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    )
   }
 
   // Type glyph for a result row (OSM type/value → emoji), so the picker shows
   // what each place is instead of a uniform pin.
   glyph(type) {
     const t = String(type || "").toLowerCase()
-    if (/(restaurant|cafe|bar|pub|food|fast_food|biergarten)/.test(t)) return "🍴"
+    if (/(restaurant|cafe|bar|pub|food|fast_food|biergarten)/.test(t))
+      return "🍴"
     if (/(hotel|hostel|guest|motel)/.test(t)) return "🛏️"
-    if (/(supermarket|convenience|mall|department|shop|store|bakery|butcher)/.test(t)) return "🛒"
+    if (
+      /(supermarket|convenience|mall|department|shop|store|bakery|butcher)/.test(
+        t,
+      )
+    )
+      return "🛒"
     if (/(fuel|charging)/.test(t)) return "⛽"
     if (/(atm|bank)/.test(t)) return "🏧"
     if (/(pharmacy|hospital|clinic|doctor|dentist)/.test(t)) return "⚕️"
     if (/(park|forest|garden|wood|playground)/.test(t)) return "🌳"
-    if (/(station|halt|bus_stop|train|railway|airport|aerodrome|subway|tram)/.test(t)) return "🚉"
-    if (/(museum|gallery|attraction|artwork|viewpoint|theatre|cinema)/.test(t)) return "🎭"
+    if (
+      /(station|halt|bus_stop|train|railway|airport|aerodrome|subway|tram)/.test(
+        t,
+      )
+    )
+      return "🚉"
+    if (/(museum|gallery|attraction|artwork|viewpoint|theatre|cinema)/.test(t))
+      return "🎭"
     if (/(school|university|college|library|kindergarten)/.test(t)) return "🎓"
-    if (/(city|town|village|suburb|hamlet|municipality|state|county)/.test(t)) return "🏙️"
+    if (/(city|town|village|suburb|hamlet|municipality|state|county)/.test(t))
+      return "🏙️"
     if (/(street|road|way|avenue|residential|path|highway)/.test(t)) return "🛣️"
     if (/(house|building|address|yes|apartments)/.test(t)) return "🏠"
     return "📍"
@@ -454,7 +637,10 @@ export default class extends Controller {
   // stays reachable (otherwise a fully-raised sheet tucks under the navbar and
   // can't be pulled back down on mobile).
   maxSheetPx() {
-    const nav = document.querySelector(".navbar") || document.querySelector("header") || document.querySelector("nav")
+    const nav =
+      document.querySelector(".navbar") ||
+      document.querySelector("header") ||
+      document.querySelector("nav")
     const navBottom = nav ? nav.getBoundingClientRect().bottom : 0
     const reserve = Math.max(navBottom + 12, 64)
     return window.innerHeight - reserve
@@ -462,7 +648,9 @@ export default class extends Controller {
 
   togglePullUp() {
     this.expanded = !this.expanded
-    this.element.style.height = this.expanded ? `${this.maxSheetPx()}px` : "40vh"
+    this.element.style.height = this.expanded
+      ? `${this.maxSheetPx()}px`
+      : "40vh"
     this.syncPad()
   }
 
@@ -479,7 +667,9 @@ export default class extends Controller {
       },
       onDismiss: () => {
         this.close()
-        setTimeout(() => { this.element.style.height = "" }, 320)
+        setTimeout(() => {
+          this.element.style.height = ""
+        }, 320)
       },
     })
   }
@@ -487,8 +677,16 @@ export default class extends Controller {
   close() {
     this.element.style.transform = "translateY(100%)"
     this.clearHighlight()
-    try { window.dawarichClearPlaceSel?.() } catch (e) { /* noop */ }
-    try { window.dawarichDirections?.disable() } catch (e) { /* noop */ }
+    try {
+      window.dawarichClearPlaceSel?.()
+    } catch (e) {
+      /* noop */
+    }
+    try {
+      window.dawarichDirections?.disable()
+    } catch (e) {
+      /* noop */
+    }
     this.backToInfo()
     // AFTER backToInfo: it calls syncPad(), which would re-add the map
     // padding we're releasing (padding leak while the sheet is hidden).
@@ -499,33 +697,49 @@ export default class extends Controller {
   // Open Street View at this place (nearest KartaView photo).
   streetView() {
     if (!this.place) return
-    try { window.dawarichStreetView?.openAt(this.place.lon, this.place.lat) } catch (_) { /* noop */ }
+    try {
+      window.dawarichStreetView?.openAt(this.place.lon, this.place.lat)
+    } catch (_) {
+      /* noop */
+    }
   }
 
   // Switch the sheet into directions mode (route panel lives inside the sheet).
   directions() {
     if (!this.place) return
     this._enterDirectionsView("pedestrian")
-    if (this.hasEndLabelTarget) this.endLabelTarget.textContent = this.place.name
+    if (this.hasEndLabelTarget)
+      this.endLabelTarget.textContent = this.place.name
     // Open the route PREVIEW (2D overview + ETA); user taps Start to navigate.
-    try { window.dawarichDirections?.preview(this.place.lat, this.place.lon, this.place.name) } catch (e) { /* noop */ }
+    try {
+      window.dawarichDirections?.preview(
+        this.place.lat,
+        this.place.lon,
+        this.place.name,
+      )
+    } catch (e) {
+      /* noop */
+    }
   }
 
   // DOM setup for directions mode (no route compute) — shared by directions()
   // and shared-link restore.
   _enterDirectionsView(activeMode) {
     if (this.hasInfoTarget) this.infoTarget.style.display = "none"
-    if (this.hasDirectionsTarget) this.directionsTarget.classList.remove("hidden")
+    if (this.hasDirectionsTarget)
+      this.directionsTarget.classList.remove("hidden")
     // Google-Maps feel: no dim over the map while routing — the map is the hero.
     this.hideBackdrop()
     this.element.style.height = "48vh"
     this.expanded = true
     this.clearPad()
-    this.element.querySelectorAll(".dir-mode").forEach((b) =>
-      b.classList.toggle("btn-active", b.dataset.mode === activeMode))
+    this.element.querySelectorAll(".dir-mode").forEach((b) => {
+      b.classList.toggle("btn-active", b.dataset.mode === activeMode)
+    })
     const trip = document.getElementById("directions-trip")
     if (trip) trip.style.display = "block"
-    if (this.hasStartLabelTarget) this.startLabelTarget.textContent = "Your location"
+    if (this.hasStartLabelTarget)
+      this.startLabelTarget.textContent = "Your location"
     if (this.hasEndpointPickerTarget) this.endpointPickerTarget.hidden = true
     document.body.classList.add("routing-active")
   }
@@ -539,7 +753,9 @@ export default class extends Controller {
     const data = window.dawarichDirections?.routeShareData?.()
     if (!data) return
     const enc = btoa(unescape(encodeURIComponent(JSON.stringify(data))))
-      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "")
     const url = `${location.origin}/map?dir=${enc}`
 
     if (navigator.share) {
@@ -561,7 +777,11 @@ export default class extends Controller {
 
   // Download the current route as a GPX track.
   exportGpx(e) {
-    try { window.dawarichDirections?.exportGpx?.() } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.exportGpx?.()
+    } catch (_) {
+      /* noop */
+    }
     this._flash(e?.currentTarget, "✓ GPX")
   }
 
@@ -569,9 +789,19 @@ export default class extends Controller {
   restoreSharedRoute(data) {
     if (!data?.s || data.s.length < 2) return
     const last = data.s[data.s.length - 1]
-    this.open({ name: last[2] || "Destination", lat: last[0], lon: last[1], type: "", tags: [] })
+    this.open({
+      name: last[2] || "Destination",
+      lat: last[0],
+      lon: last[1],
+      type: "",
+      tags: [],
+    })
     this._enterDirectionsView(data.c || "pedestrian")
-    try { window.dawarichDirections?.restoreRoute(data) } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.restoreRoute(data)
+    } catch (_) {
+      /* noop */
+    }
   }
 
   _flash(btn, txt) {
@@ -580,7 +810,9 @@ export default class extends Controller {
     btn.dataset._orig = orig
     btn.textContent = txt
     clearTimeout(this._flashT)
-    this._flashT = setTimeout(() => { btn.textContent = orig }, 1600)
+    this._flashT = setTimeout(() => {
+      btn.textContent = orig
+    }, 1600)
   }
 
   // --- Editable Start/End/stops trip planner ---
@@ -601,7 +833,11 @@ export default class extends Controller {
 
   removeStop(e) {
     const i = Number(e.currentTarget.dataset.wp)
-    try { window.dawarichDirections?.removeStop(i) } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.removeStop(i)
+    } catch (_) {
+      /* noop */
+    }
   }
 
   // Open the fullscreen picker for whatever this._editing points at.
@@ -615,15 +851,23 @@ export default class extends Controller {
     // sibling, so the overlay's z-index can't beat it from inside. Lift the whole
     // map layer above the navbar while the picker is open (it's covered anyway).
     this._mapLayer = this.element.closest(".z-20")
-    if (this._mapLayer) { this._mapLayerZ = this._mapLayer.style.zIndex; this._mapLayer.style.zIndex = "100" }
+    if (this._mapLayer) {
+      this._mapLayerZ = this._mapLayer.style.zIndex
+      this._mapLayer.style.zIndex = "100"
+    }
     this.endpointPickerTarget.hidden = false
     this.endpointInputTarget.value = ""
     // "Your location" shortcut only when editing the START point.
-    this.endpointResultsTarget.innerHTML = this._editing === "start"
-      ? `<li><button type="button" data-loc="me"><span class="ep-res-dot">📍</span><span class="ep-res-txt"><span class="ep-res-name">Your location (GPS)</span></span></button></li>`
-      : ""
-    this.endpointResultsTarget.querySelector('[data-loc="me"]')
-      ?.addEventListener("click", () => { window.dawarichDirections?.useMyLocation(); this.closeEndpointPicker() })
+    this.endpointResultsTarget.innerHTML =
+      this._editing === "start"
+        ? `<li><button type="button" data-loc="me"><span class="ep-res-dot">📍</span><span class="ep-res-txt"><span class="ep-res-name">Your location (GPS)</span></span></button></li>`
+        : ""
+    this.endpointResultsTarget
+      .querySelector('[data-loc="me"]')
+      ?.addEventListener("click", () => {
+        window.dawarichDirections?.useMyLocation()
+        this.closeEndpointPicker()
+      })
     requestAnimationFrame(() => this.endpointInputTarget.focus())
   }
 
@@ -631,18 +875,26 @@ export default class extends Controller {
   // directions manager's emitted stop snapshot.
   renderStops(d) {
     if (!d) return
-    if (this.hasStartLabelTarget) this.startLabelTarget.textContent = d.start?.isMe ? "Your location" : (d.start?.name || "Your location")
-    if (this.hasEndLabelTarget) this.endLabelTarget.textContent = d.end?.name || "Destination"
+    if (this.hasStartLabelTarget)
+      this.startLabelTarget.textContent = d.start?.isMe
+        ? "Your location"
+        : d.start?.name || "Your location"
+    if (this.hasEndLabelTarget)
+      this.endLabelTarget.textContent = d.end?.name || "Destination"
     if (!this.hasWaypointsTarget) return
     const wps = d.waypoints || []
     const draggable = wps.length >= 2
-    this.waypointsTarget.innerHTML = wps.map((w, i) => `
+    this.waypointsTarget.innerHTML = wps
+      .map(
+        (w, i) => `
       <div class="trip-wp" data-wp="${i}">
         ${draggable ? `<span class="trip-drag" data-action="pointerdown->place-sheet#dragStop" data-wp="${i}" aria-label="Reorder stop">⠿</span>` : `<span class="trip-drag" style="opacity:.15">⠿</span>`}
         <span class="trip-dot trip-dot--wp"></span>
         <button type="button" class="trip-text" data-action="click->place-sheet#editWaypoint" data-wp="${i}">${this.esc(w.name || "Stop")}</button>
         <button type="button" class="trip-wp-del" data-action="click->place-sheet#removeStop" data-wp="${i}" aria-label="Remove stop">✕</button>
-      </div>`).join("")
+      </div>`,
+      )
+      .join("")
   }
 
   // Smooth pointer drag-reorder (touch + mouse). The dragged row tracks the
@@ -663,12 +915,19 @@ export default class extends Controller {
     row.style.position = "relative"
     row.style.zIndex = "5"
     row.classList.add("trip-wp--dragging")
-    try { handle.setPointerCapture(e.pointerId) } catch (_) { /* noop */ }
+    try {
+      handle.setPointerCapture(e.pointerId)
+    } catch (_) {
+      /* noop */
+    }
 
     const move = (ev) => {
       const dy = ev.clientY - startY
       row.style.transform = `translateY(${dy}px)`
-      const idx = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / h)))
+      const idx = Math.max(
+        0,
+        Math.min(rows.length - 1, from + Math.round(dy / h)),
+      )
       if (idx !== target) {
         target = idx
         rows.forEach((r, i) => {
@@ -684,9 +943,20 @@ export default class extends Controller {
     const up = () => {
       window.removeEventListener("pointermove", move)
       window.removeEventListener("pointerup", up)
-      rows.forEach((r) => { r.style.transition = ""; r.style.transform = ""; r.style.zIndex = ""; r.style.position = "" })
+      rows.forEach((r) => {
+        r.style.transition = ""
+        r.style.transform = ""
+        r.style.zIndex = ""
+        r.style.position = ""
+      })
       row.classList.remove("trip-wp--dragging")
-      if (target !== from) { try { window.dawarichDirections?.moveStop(from, target) } catch (_) { /* noop */ } }
+      if (target !== from) {
+        try {
+          window.dawarichDirections?.moveStop(from, target)
+        } catch (_) {
+          /* noop */
+        }
+      }
     }
     window.addEventListener("pointermove", move)
     window.addEventListener("pointerup", up)
@@ -697,15 +967,23 @@ export default class extends Controller {
     // backToInfo() -> here, and the unconditional translateY(0) "restore"
     // was clobbering close()'s translateY(100%) in the same tick — the
     // ✕ button visibly did nothing. Only restore what we actually hid.
-    const wasOpen = this.hasEndpointPickerTarget && !this.endpointPickerTarget.hidden
+    const wasOpen =
+      this.hasEndpointPickerTarget && !this.endpointPickerTarget.hidden
     if (!wasOpen && !this._mapLayer) return
     if (this.hasEndpointPickerTarget) this.endpointPickerTarget.hidden = true
     if (wasOpen) this.element.style.transform = "translateY(0)" // restore the sheet
-    if (this._mapLayer) { this._mapLayer.style.zIndex = this._mapLayerZ || ""; this._mapLayer = null }
+    if (this._mapLayer) {
+      this._mapLayer.style.zIndex = this._mapLayerZ || ""
+      this._mapLayer = null
+    }
   }
 
   swapEnds() {
-    try { window.dawarichDirections?.swapEndpoints() } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.swapEndpoints()
+    } catch (_) {
+      /* noop */
+    }
     if (this.hasStartLabelTarget && this.hasEndLabelTarget) {
       const a = this.startLabelTarget.textContent
       this.startLabelTarget.textContent = this.endLabelTarget.textContent
@@ -721,21 +999,33 @@ export default class extends Controller {
       const [saved, geo] = await Promise.all([this._epSaved(q), this._epGeo(q)])
       const list = [...saved, ...geo].slice(0, 8)
       this._epList = list
-      this.endpointResultsTarget.innerHTML = list.map((s, i) => `
+      this.endpointResultsTarget.innerHTML = list
+        .map(
+          (s, i) => `
         <li><button type="button" data-idx="${i}">
-          <span class="ep-res-dot">${s.saved ? (s.icon || "⭐") : this.glyph(s.type)}</span>
+          <span class="ep-res-dot">${s.saved ? s.icon || "⭐" : this.glyph(s.type)}</span>
           <span class="ep-res-txt">
             <span class="ep-res-name">${this.esc(s.name)}</span>
             ${s.address ? `<span class="ep-res-sub">${this.esc(s.address)}</span>` : ""}
-          </span></button></li>`).join("")
-      this.endpointResultsTarget.querySelectorAll("button[data-idx]").forEach((el) =>
-        el.addEventListener("click", () => this.pickEndpoint(this._epList[Number(el.dataset.idx)])))
+          </span></button></li>`,
+        )
+        .join("")
+      this.endpointResultsTarget
+        .querySelectorAll("button[data-idx]")
+        .forEach((el) => {
+          el.addEventListener("click", () =>
+            this.pickEndpoint(this._epList[Number(el.dataset.idx)]),
+          )
+        })
     }, 200)
   }
 
   endpointKeydown(e) {
     if (e.key === "Escape") this.closeEndpointPicker()
-    if (e.key === "Enter" && this._epList?.length) { e.preventDefault(); this.pickEndpoint(this._epList[0]) }
+    if (e.key === "Enter" && this._epList?.length) {
+      e.preventDefault()
+      this.pickEndpoint(this._epList[0])
+    }
   }
 
   pickEndpoint(loc) {
@@ -746,59 +1036,104 @@ export default class extends Controller {
       if (this._editing === "start") d?.setStart(loc.lat, loc.lon, loc.name)
       else if (this._editing === "end") d?.setEnd(loc.lat, loc.lon, loc.name)
       else if (this._editing === "new") d?.addStop(loc.lat, loc.lon, loc.name)
-      else if (typeof this._editing === "number") d?.setStop(this._editing, loc.lat, loc.lon, loc.name)
-    } catch (_) { /* noop */ }
+      else if (typeof this._editing === "number")
+        d?.setStop(this._editing, loc.lat, loc.lon, loc.name)
+    } catch (_) {
+      /* noop */
+    }
     this.closeEndpointPicker()
   }
 
   async _epSaved(q) {
     try {
-      const r = await fetch(`/api/v1/places?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`)
+      const r = await fetch(
+        `/api/v1/places?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+      )
       if (!r.ok) return []
-      return (await r.json()).filter((p) => p.latitude != null).map((p) => ({
-        name: p.name, address: p.tags?.[0]?.name || p.note || "Saved", lat: p.latitude, lon: p.longitude,
-        icon: p.icon || p.tags?.[0]?.icon, saved: true,
-      }))
-    } catch (_) { return [] }
+      return (await r.json())
+        .filter((p) => p.latitude != null)
+        .map((p) => ({
+          name: p.name,
+          address: p.tags?.[0]?.name || p.note || "Saved",
+          lat: p.latitude,
+          lon: p.longitude,
+          icon: p.icon || p.tags?.[0]?.icon,
+          saved: true,
+        }))
+    } catch (_) {
+      return []
+    }
   }
 
   async _epGeo(q) {
     try {
-      const r = await fetch(`/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`)
+      const r = await fetch(
+        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+      )
       if (!r.ok) return []
-      return (await r.json()).suggestions?.map((s) => ({
-        name: s.name, address: s.address || "", lat: s.coordinates?.[0], lon: s.coordinates?.[1],
-        type: s.type || s.osm_value || "",
-      })).filter((s) => s.lat != null) || []
-    } catch (_) { return [] }
+      return (
+        (await r.json()).suggestions
+          ?.map((s) => ({
+            name: s.name,
+            address: s.address || "",
+            lat: s.coordinates?.[0],
+            lon: s.coordinates?.[1],
+            type: s.type || s.osm_value || "",
+          }))
+          .filter((s) => s.lat != null) || []
+      )
+    } catch (_) {
+      return []
+    }
   }
 
   // Preview → live 3D navigation.
   startNav() {
     this.element.style.height = "62vh"
-    try { window.dawarichDirections?.startNav() } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.startNav()
+    } catch (_) {
+      /* noop */
+    }
   }
 
   // End navigation → back to the route preview.
   endNav() {
     this.element.style.height = "48vh"
-    try { window.dawarichDirections?.stopNav() } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.stopNav()
+    } catch (_) {
+      /* noop */
+    }
   }
 
   toggle2D() {
-    try { window.dawarichDirections?.toggleDimension() } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.toggleDimension()
+    } catch (_) {
+      /* noop */
+    }
   }
 
   // Resume the live nav follow-camera after the user has panned away.
   recenter() {
-    try { window.dawarichDirections?.recenter() } catch (_) { /* noop */ }
+    try {
+      window.dawarichDirections?.recenter()
+    } catch (_) {
+      /* noop */
+    }
   }
 
   setMode(e) {
     const mode = e.currentTarget.dataset.mode
-    try { window.dawarichDirections?.setCosting(mode) } catch (_) { /* noop */ }
-    this.element.querySelectorAll(".dir-mode").forEach((b) =>
-      b.classList.toggle("btn-active", b === e.currentTarget))
+    try {
+      window.dawarichDirections?.setCosting(mode)
+    } catch (_) {
+      /* noop */
+    }
+    this.element.querySelectorAll(".dir-mode").forEach((b) => {
+      b.classList.toggle("btn-active", b === e.currentTarget)
+    })
   }
 
   // Back from directions to the place info view.
@@ -813,28 +1148,36 @@ export default class extends Controller {
     document.body.classList.remove("routing-active")
     this.showBackdrop() // back to the place-info view (backdrop is inert now)
     this.syncPad() // re-take the camera padding in info mode
-    try { window.dawarichDirections?.disable() } catch (e) { /* noop */ }
+    try {
+      window.dawarichDirections?.disable()
+    } catch (e) {
+      /* noop */
+    }
   }
 
   async save() {
     if (!this.place) return
     // Pick up an edited label for dropped pins.
-    const name = this.hasTitleTarget && this.editableName
-      ? (this.titleTarget.textContent || "").trim() || this.place.name
-      : this.place.name
+    const name =
+      this.hasTitleTarget && this.editableName
+        ? (this.titleTarget.textContent || "").trim() || this.place.name
+        : this.place.name
     try {
-      const res = await fetch(`/api/v1/places?api_key=${encodeURIComponent(this.apiKeyValue)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          place: {
-            name,
-            latitude: this.place.lat,
-            longitude: this.place.lon,
-            tag_ids: [this.starredTagIdValue],
-          },
-        }),
-      })
+      const res = await fetch(
+        `/api/v1/places?api_key=${encodeURIComponent(this.apiKeyValue)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            place: {
+              name,
+              latitude: this.place.lat,
+              longitude: this.place.lon,
+              tag_ids: [this.starredTagIdValue],
+            },
+          }),
+        },
+      )
       const btn = this.element.querySelector("[data-save-label]")
       if (btn) btn.textContent = res.ok ? "Saved ⭐" : "Save failed"
     } catch (e) {
@@ -856,7 +1199,8 @@ export default class extends Controller {
 
   shareOptions() {
     const host = this.element.querySelector("[data-share-options]")
-    if (host) host.style.display = host.style.display === "none" ? "flex" : "none"
+    if (host)
+      host.style.display = host.style.display === "none" ? "flex" : "none"
   }
 
   // Tap the "cafe · 53.24665, 10.40620" meta line -> coordinates to clipboard.
@@ -867,13 +1211,23 @@ export default class extends Controller {
       await navigator.clipboard.writeText(coords)
       const prev = this.metaTarget.textContent
       this.metaTarget.textContent = "coordinates copied ✓"
-      setTimeout(() => { this.metaTarget.textContent = prev }, 1200)
-    } catch (_) { /* clipboard unavailable */ }
+      setTimeout(() => {
+        this.metaTarget.textContent = prev
+      }, 1200)
+    } catch (_) {
+      /* clipboard unavailable */
+    }
   }
 
-  shareCoords() { this._pickShareMode("coords", "📍") }
-  shareLink()   { this._pickShareMode("link", "🔗") }
-  shareOsm()    { this._pickShareMode("osm", "🌍") }
+  shareCoords() {
+    this._pickShareMode("coords", "📍")
+  }
+  shareLink() {
+    this._pickShareMode("link", "🔗")
+  }
+  shareOsm() {
+    this._pickShareMode("osm", "🌍")
+  }
 
   _pickShareMode(mode, emoji) {
     this._shareMode = mode
@@ -885,8 +1239,10 @@ export default class extends Controller {
   }
 
   _payload(mode) {
-    if (mode === "coords") return `${(+this.place.lat).toFixed(5)}, ${(+this.place.lon).toFixed(5)}`
-    if (mode === "osm") return `https://www.openstreetmap.org/?mlat=${this.place.lat}&mlon=${this.place.lon}#map=17/${this.place.lat}/${this.place.lon}`
+    if (mode === "coords")
+      return `${(+this.place.lat).toFixed(5)}, ${(+this.place.lon).toFixed(5)}`
+    if (mode === "osm")
+      return `https://www.openstreetmap.org/?mlat=${this.place.lat}&mlon=${this.place.lon}#map=17/${this.place.lat}/${this.place.lon}`
     return this._mapLink()
   }
 
@@ -898,12 +1254,14 @@ export default class extends Controller {
   async _shareText(text) {
     try {
       if (navigator.share) {
-        await navigator.share({ text })  // no title: payloads stay clean
+        await navigator.share({ text }) // no title: payloads stay clean
       } else {
         await navigator.clipboard.writeText(text)
         const btn = this.element.querySelector("[data-share-label]")
         if (btn) btn.textContent = "Copied ✓"
       }
-    } catch (e) { /* user cancelled */ }
+    } catch (e) {
+      /* user cancelled */
+    }
   }
 }
