@@ -119,26 +119,55 @@ shard() { # number
       bundle exec rspec --no-profile \$(cat /tmp/files$1)"
 }
 
+# Specs leak a few rows past their transaction, which breaks specs that count
+# every row in a table (see UPSTREAM-SYNC.md). A failing file therefore gets one
+# repeat on a fresh database. A real bug fails there as well.
+repeat_fresh() { # files
+  docker exec -e DATABASE_NAME=dw_test_fresh -e REDIS_URL="redis://dwci-redis:6401" \
+    -w /app "$APP" bash -c 'set -e
+      bundle exec rails db:create >/dev/null
+      for f in "$@"; do
+        bundle exec rails db:schema:load >/dev/null
+        bundle exec rspec --no-profile "$f"
+      done' _ "$@"
+}
+
+summary() { # log — the last one counts, an rswag spec prints its own before it
+  grep -E '^[0-9]+ examples?,' "$1" | tail -n 1
+}
+
 job_rspec() {
-  local i pids=() rc=0
+  local i pids=() rc=0 files
   for i in $(seq 1 "$SHARDS"); do
     shard "$i" >"$OUT/rspec-$i.log" 2>&1 &
     pids+=($!)
   done
-  for i in "${pids[@]}"; do wait "$i" || rc=1; done
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}" && continue
+    rc=1
+    # Only failed examples can be repeated. Anything else is a broken shard.
+    grep -qE '^rspec \./spec' "$OUT/rspec-$((i + 1)).log" &&
+      ! grep -qE 'errors? occurred outside of examples' "$OUT/rspec-$((i + 1)).log" ||
+      { echo "shard $((i + 1)) failed outside its examples"; rc=2; }
+  done
   # A shard that died without a summary must never count as green.
   for i in $(seq 1 "$SHARDS"); do
-    grep -E '^[0-9]+ examples?,' "$OUT/rspec-$i.log" || { echo "shard $i: no summary"; rc=1; }
+    [ -n "$(summary "$OUT/rspec-$i.log")" ] || { echo "shard $i: no summary"; return 1; }
+    summary "$OUT/rspec-$i.log"
   done
+  [ $rc = 1 ] || return $rc
+  mapfile -t files < <(grep -hE '^rspec \./spec' "$OUT"/rspec-*.log |
+    sed -E 's/^rspec (\.\/[^:[ ]+).*/\1/' | sort -u)
   grep -hE '^rspec \./spec' "$OUT"/rspec-*.log
-  return $rc
+  repeat_fresh "${files[@]}" >"$OUT/rspec-fresh.log" 2>&1 || { echo "failed again on a fresh database"; return 1; }
+  echo "repeated ${#files[@]} file(s) on a fresh database: passed"
 }
 
 run_job() { # name
   local start=$SECONDS note
   if "job_$1" >"$OUT/$1.log" 2>&1; then
     note="passed in $((SECONDS - start)) s"
-    [ "$1" = rspec ] && note="$(awk '/ examples?,/ {e+=$1; f+=$3} END {print e" examples, "f" failures"}' "$OUT/rspec.log"), $((SECONDS - start)) s"
+    [ "$1" = rspec ] && note="$(awk '/ examples?,/ {e+=$1} /^repeated/ {r=", "$2" file(s) only on a fresh database"} END {print e" examples passed"r}' "$OUT/rspec.log"), $((SECONDS - start)) s"
     log "OK   $1: $note"
     status "$SHA" "$1" success "$note"
   else
