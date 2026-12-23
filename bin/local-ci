@@ -16,9 +16,9 @@ set -uo pipefail
 REPO="${LOCAL_CI_REPO:-vicquick/dawarich}"
 GIT_DIR_SRC="${LOCAL_CI_GIT:-/root/dawarich-fork}"
 ROOT="${LOCAL_CI_ROOT:-/var/lib/dawarich-ci}"
-SHARDS="${LOCAL_CI_SHARDS:-4}"
-CPUS="${LOCAL_CI_CPUS:-5}"
-HEAVY_LOCK="${LOCAL_CI_LOCK:-/run/lock/bimavo-pruef.lock}"
+SHARDS="${LOCAL_CI_SHARDS:-3}"
+CPUS="${LOCAL_CI_CPUS:-2}"
+LOCK="${LOCAL_CI_LOCK:-/run/lock/dawarich-ci.lock}"
 BIOME=2.3.11
 NET=dwci
 APP=dwci-app
@@ -32,6 +32,20 @@ status() { # sha context state description
     -f description="${4:0:139}" >/dev/null || log "could not post status $2"
 }
 
+# The server is shared with production (limits agreed 2026-12-23): start only
+# below load 80 with 16 GB free, and never so late that a run could reach the
+# nightly window from 00:30 to 05:30.
+room() {
+  local load mem now
+  load=$(cut -d. -f1 /proc/loadavg)
+  mem=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
+  now=$((10#$(date +%H%M)))
+  if [ "$load" -ge 80 ] || [ "$mem" -lt 16 ] || [ "$now" -ge 2200 ] || [ "$now" -lt 530 ]; then
+    log "no room: load $load, $mem GB free, $(date +%H:%M)"
+    return 1
+  fi
+}
+
 cleanup() {
   docker rm -f "$APP" dwci-pg dwci-redis >/dev/null 2>&1
   docker network rm "$NET" >/dev/null 2>&1
@@ -41,7 +55,7 @@ start_containers() { # source dir
   cleanup
   docker network create "$NET" >/dev/null || return 1
   docker run -d --name dwci-pg --network "$NET" --cgroup-parent ci.slice \
-    --cpus 3 --memory 2g --tmpfs /var/lib/postgresql/data \
+    --cpus 1 --memory 2g --tmpfs /var/lib/postgresql/data \
     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
     postgis/postgis:17-3.5 -c fsync=off -c synchronous_commit=off \
     -c full_page_writes=off >/dev/null || return 1
@@ -158,13 +172,8 @@ run() {
   log "setup done"
   for j in javascript biome rubocop bundler-audit; do run_job "$j" & pids+=($!); done
   for j in "${pids[@]}"; do wait "$j" || rc=1; done
-  # The server is shared with production: one heavy test run at a time.
-  log "waiting for the heavy test lock"
-  exec 8>"$HEAVY_LOCK"
-  flock 8
   log "running rspec in $SHARDS shards"
   run_job rspec || rc=1
-  flock -u 8
   return $rc
 }
 
@@ -177,7 +186,12 @@ poll() {
     gh api "repos/$REPO/commits/$sha/status" \
       --jq '.statuses[] | select(.context=="local-ci/rspec") | .state' |
       grep -qE 'success|failure' && continue
-    "$0" run "$sha" </dev/null || rc=1
+    "$0" run "$sha" </dev/null
+    case $? in
+      0) ;;
+      75) return 0 ;; # no room or busy: the next tick tries again
+      *) rc=1 ;;
+    esac
   done < <(gh pr list -R "$REPO" --json headRefOid,isCrossRepository \
     --jq '.[] | select(.isCrossRepository | not) | .headRefOid')
   return $rc
@@ -186,8 +200,9 @@ poll() {
 mkdir -p "$ROOT"
 case "${1:-}" in
   run)
-    exec 9>"$ROOT/lock"
-    flock 9
+    exec 9>"$LOCK"
+    flock -n 9 || { log "another run is active"; exit 75; }
+    room || exit 75
     run "${2:?usage: bin/local-ci run <sha>}"
     ;;
   poll) poll ;;
