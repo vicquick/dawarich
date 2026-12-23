@@ -9,6 +9,24 @@ import {
   remainingSeconds,
 } from "maps_maplibre/utils/route_progress"
 
+// What the voice says besides the turns, which Valhalla phrases itself.
+const VOICE = {
+  "de-DE": {
+    label: "DE",
+    start: "Navigation gestartet",
+    arrived: "Sie haben Ihr Ziel erreicht",
+    on: "Sprachansage an",
+    ahead: (metres, turn) => `In ${metres} Metern: ${turn}`,
+  },
+  "en-US": {
+    label: "EN",
+    start: "Starting navigation",
+    arrived: "You have arrived",
+    on: "Voice on",
+    ahead: (metres, turn) => `In ${metres} meters, ${turn}`,
+  },
+}
+
 export class DirectionsManager {
   constructor(controller) {
     this.controller = controller
@@ -30,6 +48,8 @@ export class DirectionsManager {
     this.arrived = false
     this.wakeLock = null
     this._request = 0 // newest route/locate request; older answers are dropped
+    this.language = this.savedLanguage()
+    this.transitTime = null // {at: Date, arriveBy}, null = leave now
     this._pending = false // locating or routing
     this._startWhenReady = false // Start was tapped while pending
     this._altListeners = []
@@ -181,6 +201,7 @@ export class DirectionsManager {
 
   // Public-transport routing via OTP2 (all-Germany GTFS).
   async computeTransit() {
+    this.showTransitTime(true)
     if (!this.start || !this.end) return
     this.settle()
     const request = ++this._request
@@ -198,7 +219,14 @@ export class DirectionsManager {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ from: this.start, to: this.end }),
+          body: JSON.stringify({
+            from: this.start,
+            to: this.end,
+            ...(this.transitTime && {
+              time: this.transitTime.at.toISOString(),
+              arrive_by: this.transitTime.arriveBy,
+            }),
+          }),
         },
       )
       if (request !== this._request) return
@@ -217,6 +245,17 @@ export class DirectionsManager {
       if (request !== this._request) return
       this.setStatus("Public transport unavailable")
     }
+  }
+
+  showTransitTime(show) {
+    const row = document.getElementById("directions-when")
+    if (row) row.style.display = show ? "flex" : "none"
+  }
+
+  // at: Date to leave or arrive, null = leave now.
+  setTransitTime(at, arriveBy = false) {
+    this.transitTime = at ? { at, arriveBy } : null
+    if (this.costing === "transit") this.computeTransit()
   }
 
   renderTransit(data) {
@@ -623,6 +662,8 @@ export class DirectionsManager {
     this.active = true
     this.clear()
     this.costing = "pedestrian" // each new place opens in Walk
+    this.transitTime = null
+    this.showTransitTime(false)
     this.destName = name || "Destination"
     this.startName = null
     this.end = { lat: Number(lat), lon: Number(lon) }
@@ -691,7 +732,7 @@ export class DirectionsManager {
     this.enterNav()
     this.startTracking()
     this.showState("nav")
-    if (this.voiceOn) this.speak("Starting navigation", true)
+    if (this.voiceOn) this.speak(VOICE[this.language].start, true)
     // Keep the route on screen (it may be a chosen alternative) and drive it.
     const choices = document.getElementById("directions-routes")
     if (choices) choices.style.display = "none"
@@ -745,6 +786,7 @@ export class DirectionsManager {
     }
     set("directions-preview-header", !nav)
     set("directions-preview-actions", !nav)
+    this.updateLanguageButton()
     set("directions-nav-controls", nav)
     const trip = document.getElementById("directions-trip")
     if (trip) trip.style.display = nav ? "none" : "block"
@@ -1058,12 +1100,12 @@ export class DirectionsManager {
       if (el) el.textContent = text
     }
     set("directions-nav-arrow", "📍")
-    set("directions-nav-dist", "You have arrived")
+    set("directions-nav-dist", VOICE[this.language].arrived)
     set("directions-nav-instr", this.destName || "")
     const banner = this.navBanner()
     if (banner) banner.style.display = "flex"
     this.renderProgress()
-    this.speak("You have arrived")
+    this.speak(VOICE[this.language].arrived)
   }
 
   remainingM() {
@@ -1075,6 +1117,7 @@ export class DirectionsManager {
   async computeRoute(fit = false, status = "Routing…") {
     if (!this.start || !this.end) return
     if (this.costing === "transit") return this.computeTransit()
+    this.showTransitTime(false)
     const request = ++this._request
     this._pending = true
     this.setStatus(
@@ -1089,6 +1132,7 @@ export class DirectionsManager {
           body: JSON.stringify({
             locations: this.orderedStops(),
             costing: this.costing,
+            language: this.language,
           }),
         },
       )
@@ -1487,7 +1531,10 @@ export class DirectionsManager {
       this._spoken[`${mi}:far`] = 1
       const step = dist >= 150 ? 50 : 10
       this.speak(
-        `In ${Math.round(dist / step) * step} meters, ${man.instruction}`,
+        VOICE[this.language].ahead(
+          Math.round(dist / step) * step,
+          man.instruction,
+        ),
       )
     }
   }
@@ -1499,11 +1546,38 @@ export class DirectionsManager {
       if (!s) return
       const u = new SpeechSynthesisUtterance(text)
       u.rate = 1.05
-      u.lang = "en-US"
+      u.lang = this.language
       s.speak(u)
     } catch (_e) {
       /* noop */
     }
+  }
+
+  savedLanguage() {
+    try {
+      const saved = localStorage.getItem("dawarichNavLanguage")
+      if (VOICE[saved]) return saved
+    } catch (_e) {
+      /* private mode */
+    }
+    return "de-DE"
+  }
+
+  // Turns come phrased from the routing engine, so the route is asked for again.
+  toggleLanguage() {
+    this.language = this.language === "de-DE" ? "en-US" : "de-DE"
+    try {
+      localStorage.setItem("dawarichNavLanguage", this.language)
+    } catch (_e) {
+      /* private mode */
+    }
+    this.updateLanguageButton()
+    this.computeRoute(false)
+  }
+
+  updateLanguageButton() {
+    const b = document.getElementById("directions-language")
+    if (b) b.textContent = `🗣 ${VOICE[this.language].label}`
   }
 
   toggleVoice() {
@@ -1521,7 +1595,7 @@ export class DirectionsManager {
       }
     }
     this.updateVoiceButton()
-    if (this.voiceOn) this.speak("Voice on", true)
+    if (this.voiceOn) this.speak(VOICE[this.language].on, true)
   }
 
   // Inject a 🔊/🔇 toggle at the front of the nav controls row (once).

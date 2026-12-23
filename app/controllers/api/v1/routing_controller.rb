@@ -8,6 +8,7 @@ require 'resolv'
 # server-side to GeoJSON so the MapLibre frontend can render it directly.
 class Api::V1::RoutingController < ApiController
   VALID_COSTINGS = %w[auto bicycle pedestrian bus truck motor_scooter].freeze
+  VALID_LANGUAGES = %w[de-DE en-US].freeze
 
   def directions
     locations = parse_locations
@@ -20,7 +21,7 @@ class Api::V1::RoutingController < ApiController
       locations: locations,
       costing: costing,
       alternates: 2, # ask Valhalla for up to 2 alternative routes
-      directions_options: { units: 'kilometers' }
+      directions_options: { units: 'kilometers', language: directions_language }
     }
 
     response = valhalla_post('/route', body)
@@ -44,9 +45,14 @@ class Api::V1::RoutingController < ApiController
     to   = parse_point(params[:to])
     return render_error('Need from and to {lat,lon}') unless from && to
 
+    time = parse_transit_time
+    return render_error('Invalid time') if params[:time].present? && time.nil?
+
     # Prefer MOTIS (lighter engine + correct regional feeds); fall back to OTP2.
     motis = ENV['MOTIS_URL'].presence
-    return transit_motis(pin_ipv4(motis), from, to) if motis
+    return transit_motis(pin_ipv4(motis), from, to, time) if motis
+    # The OTP query below only knows "now"; don't pass that off as another time.
+    return render(json: { error: 'transit_unavailable' }, status: :service_unavailable) if time
 
     otp = ENV['OTP_URL'].presence
     return render(json: { error: 'transit_unavailable' }, status: :service_unavailable) unless otp
@@ -68,18 +74,21 @@ class Api::V1::RoutingController < ApiController
   end
 
   # MOTIS (motis-project) GET /api/v1/plan — fromPlace/toPlace as "lat,lon", ISO time.
-  def transit_motis(base, from, to)
+  def transit_motis(base, from, to, time = nil)
+    arrive_by = time.present? && ActiveModel::Type::Boolean.new.cast(params[:arrive_by]).present?
     resp = Faraday.get("#{base}/api/v1/plan") do |r|
       r.params['fromPlace'] = "#{from[:lat]},#{from[:lon]}"
       r.params['toPlace']   = "#{to[:lat]},#{to[:lon]}"
-      r.params['time']      = Time.now.utc.iso8601
-      r.params['arriveBy']  = 'false'
+      r.params['time']      = (time || Time.now).utc.iso8601
+      r.params['arriveBy']  = arrive_by.to_s
       r.options.timeout = 25
       r.options.open_timeout = 5
     end
     return render_error("Transit engine error: #{resp.status}", :bad_gateway) unless resp.success?
 
     its = Oj.load(resp.body)['itineraries'] || []
+    # Arriving by a time: the latest departure that still makes it comes first.
+    its = its.sort_by { |it| it['startTime'].to_s }.reverse if arrive_by
     render json: { itineraries: its.map { |it| build_motis_itinerary(it) } }, status: :ok
   rescue Faraday::Error, Net::OpenTimeout, Net::ReadTimeout
     render json: { error: 'transit_unavailable' }, status: :service_unavailable
@@ -279,6 +288,16 @@ class Api::V1::RoutingController < ApiController
     host = ENV['PHOTON_API_HOST'].presence || 'localhost:2322'
     scheme = ENV['PHOTON_API_USE_HTTPS'] == 'true' ? 'https' : 'http'
     host.include?('://') ? host : "#{scheme}://#{host}"
+  end
+
+  def directions_language
+    VALID_LANGUAGES.include?(params[:language]) ? params[:language] : 'en-US'
+  end
+
+  def parse_transit_time
+    Time.iso8601(params[:time].to_s)
+  rescue ArgumentError
+    nil
   end
 
   def parse_point(raw)

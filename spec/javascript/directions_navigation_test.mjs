@@ -271,7 +271,7 @@ test("reaching the destination ends guidance and frees the screen", async () => 
   await settle()
   assert.equal(world.locks, 1)
   world.fix(0.0199, 0.01)
-  assert.equal(world.text("directions-nav-dist"), "You have arrived")
+  assert.equal(world.text("directions-nav-dist"), "Sie haben Ihr Ziel erreicht")
   assert.equal(world.manager.tracking, false)
   assert.equal(world.locks, 0)
 })
@@ -359,4 +359,33 @@ test("a failed route forgets the tapped Start", async () => {
   await settle()
   assert.equal(world.manager.routes.length, 1)
   assert.equal(world.manager.tracking, false)
+})
+
+test("directions and voice are German, and switch to English", async () => {
+  const world = setup()
+  await preview(world)
+  assert.equal(world.requests.at(-1).language, "de-DE")
+  world.manager.toggleLanguage()
+  await settle()
+  assert.equal(world.requests.at(-1).language, "en-US")
+  world.manager.startNav()
+  assert.ok(world.said.includes("Starting navigation"))
+})
+
+test("transit leaves now unless a time is picked", async () => {
+  const world = setup()
+  await preview(world)
+  world.manager.setCosting("transit")
+  await settle()
+  assert.equal("time" in world.requests.at(-1), false)
+  assert.equal(world.elements.get("directions-when").style.display, "flex")
+
+  world.manager.setTransitTime(new Date("2026-12-24T08:00:00Z"), true)
+  await settle()
+  assert.equal(world.requests.at(-1).time, "2026-12-24T08:00:00.000Z")
+  assert.equal(world.requests.at(-1).arrive_by, true)
+
+  world.manager.setCosting("auto")
+  await settle()
+  assert.equal(world.elements.get("directions-when").style.display, "none")
 })

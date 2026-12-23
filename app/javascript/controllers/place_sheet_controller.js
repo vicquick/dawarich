@@ -20,6 +20,8 @@ export default class extends Controller {
     "startLabel",
     "endLabel",
     "endpointPicker",
+    "whenMode",
+    "whenTime",
     "endpointInput",
     "endpointResults",
     "waypoints",
@@ -745,6 +747,11 @@ export default class extends Controller {
     if (this.hasStartLabelTarget)
       this.startLabelTarget.textContent = "Your location"
     if (this.hasEndpointPickerTarget) this.endpointPickerTarget.hidden = true
+    if (this.hasWhenModeTarget) {
+      this.whenModeTarget.value = "now"
+      this.whenTimeTarget.value = ""
+      this.whenTimeTarget.style.display = "none"
+    }
     document.body.classList.add("routing-active")
   }
 
@@ -1167,6 +1174,31 @@ export default class extends Controller {
     this.element.querySelectorAll(".dir-mode").forEach((b) => {
       b.classList.toggle("btn-active", b === e.currentTarget)
     })
+  }
+
+  toggleLanguage() {
+    try {
+      window.dawarichDirections?.toggleLanguage()
+    } catch (_) {
+      /* noop */
+    }
+  }
+
+  // Public transport: leave now, leave at, arrive by.
+  setTransitTime() {
+    const mode = this.whenModeTarget.value
+    const input = this.whenTimeTarget
+    input.style.display = mode === "now" ? "none" : ""
+    if (mode !== "now" && !input.value) input.value = this.localMinute()
+    const at = mode === "now" ? null : new Date(input.value)
+    window.dawarichDirections?.setTransitTime(at, mode === "arrive")
+  }
+
+  // Now, in the form a datetime-local input takes.
+  localMinute() {
+    const now = new Date()
+    now.setMinutes(now.getMinutes() - now.getTimezoneOffset())
+    return now.toISOString().slice(0, 16)
   }
 
   // Back from directions to the place info view.
