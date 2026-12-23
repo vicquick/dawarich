@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# local-ci — run this fork's CI on our own server and report to GitHub.
+#
+# GitHub refuses to start Actions runs for this repository, so this replaces
+# ci.yml, biome.yml, rubocop.yml and the bundler-audit job of security.yml.
+#
+#   bin/local-ci run <sha>    # test one commit, post commit statuses
+#   bin/local-ci poll         # test every open PR head that has no result yet
+#
+# Safety: this repository is public. `poll` only takes branches that live in
+# this repository, never forks. Repository code runs only inside containers
+# without the Docker socket, without secrets and with a CPU and memory cap.
+# The timer runs an installed copy, never the script from a PR checkout.
+set -uo pipefail
+
+REPO="${LOCAL_CI_REPO:-vicquick/dawarich}"
+GIT_DIR_SRC="${LOCAL_CI_GIT:-/root/dawarich-fork}"
+ROOT="${LOCAL_CI_ROOT:-/var/lib/dawarich-ci}"
+SHARDS="${LOCAL_CI_SHARDS:-4}"
+CPUS="${LOCAL_CI_CPUS:-5}"
+HEAVY_LOCK="${LOCAL_CI_LOCK:-/run/lock/bimavo-pruef.lock}"
+BIOME=2.3.11
+NET=dwci
+APP=dwci-app
+GEMS=dwci-gems
+
+log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
+
+status() { # sha context state description
+  [ "${LOCAL_CI_NO_STATUS:-}" = 1 ] && return 0
+  gh api "repos/$REPO/statuses/$1" -f context="local-ci/$2" -f state="$3" \
+    -f description="${4:0:139}" >/dev/null || log "could not post status $2"
+}
+
+cleanup() {
+  docker rm -f "$APP" dwci-pg dwci-redis >/dev/null 2>&1
+  docker network rm "$NET" >/dev/null 2>&1
+}
+
+start_containers() { # source dir
+  cleanup
+  docker network create "$NET" >/dev/null || return 1
+  docker run -d --name dwci-pg --network "$NET" --cgroup-parent ci.slice \
+    --cpus 3 --memory 2g --tmpfs /var/lib/postgresql/data \
+    -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+    postgis/postgis:17-3.5 -c fsync=off -c synchronous_commit=off \
+    -c full_page_writes=off >/dev/null || return 1
+  # One Redis per shard: specs clear the cache.
+  docker run -d --name dwci-redis --network "$NET" --cgroup-parent ci.slice \
+    --memory 512m redis:7-alpine sh -c \
+    "for i in \$(seq 1 $SHARDS); do redis-server --port \$((6400+i)) --save '' --protected-mode no & done; wait" \
+    >/dev/null || return 1
+  docker run -d --name "$APP" --network "$NET" --cgroup-parent ci.slice \
+    --cpus "$CPUS" --memory 8g --security-opt no-new-privileges \
+    -v "$1":/src:ro -v "$GEMS":/usr/local/bundle -e RAILS_ENV=test \
+    -e DATABASE_HOST=dwci-pg -e DATABASE_PORT=5432 \
+    -e DATABASE_USERNAME=postgres -e DATABASE_PASSWORD=postgres \
+    ruby:3.4.12 sleep infinity >/dev/null || return 1
+}
+
+in_app() { docker exec "$APP" bash -c "$1"; }
+
+prepare() {
+  in_app 'set -e
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+      libpq-dev libvips libgeos-dev shared-mime-info cmake build-essential git nodejs >/dev/null
+    git config --global --add safe.directory "*"
+    gem list -i bundler -v 2.5.21 >/dev/null || gem install bundler -v 2.5.21 --no-document
+    cp -a /src /app; cd /app; bundle install --jobs 4 --quiet'
+}
+
+changed() { # regex — files added or modified against master
+  git -C "$SRC" diff --name-only --diff-filter=AM "$BASE"...HEAD | grep -E "$1"
+}
+
+job_javascript() { in_app 'cd /app && node --test spec/javascript/*_test.mjs'; }
+
+job_biome() {
+  local files
+  mapfile -t files < <(changed '\.(js|mjs|cjs|jsx|ts|tsx|json|jsonc|css)$')
+  [ ${#files[@]} -gt 0 ] || { echo "No Biome files changed."; return 0; }
+  docker run --rm --cgroup-parent ci.slice --cpus 1 --memory 1g -v "$SRC":/src:ro -w /src \
+    "ghcr.io/biomejs/biome:$BIOME" ci --no-errors-on-unmatched "${files[@]}"
+}
+
+job_rubocop() {
+  local files
+  mapfile -t files < <(changed '\.(rb|rake)$|^Gemfile$|^Rakefile$')
+  [ ${#files[@]} -gt 0 ] || { echo "No Ruby files changed."; return 0; }
+  docker exec -w /app "$APP" bundle exec rubocop --force-exclusion "${files[@]}"
+}
+
+job_bundler-audit() { in_app 'cd /app && bundle exec bundle-audit update && bundle exec bundle-audit check'; }
+
+shard() { # number
+  docker exec -e DATABASE_NAME="dw_test_$1" -e REDIS_URL="redis://dwci-redis:$((6400 + $1))" \
+    "$APP" bash -c "set -eo pipefail
+      cp -a /app /shard$1; cd /shard$1
+      bundle exec rails db:create db:schema:load >/dev/null
+      # Files sorted by size, dealt out in turn: every file runs exactly once.
+      find spec -name '*_spec.rb' -printf '%s %p\n' | sort -k1,1nr -k2 |
+        awk 'NR % $SHARDS == $1 % $SHARDS { print \$2 }' > /tmp/files$1
+      echo \"files: \$(wc -l < /tmp/files$1)\"
+      bundle exec rspec --no-profile \$(cat /tmp/files$1)"
+}
+
+job_rspec() {
+  local i pids=() rc=0
+  for i in $(seq 1 "$SHARDS"); do
+    shard "$i" >"$OUT/rspec-$i.log" 2>&1 &
+    pids+=($!)
+  done
+  for i in "${pids[@]}"; do wait "$i" || rc=1; done
+  # A shard that died without a summary must never count as green.
+  for i in $(seq 1 "$SHARDS"); do
+    grep -E '^[0-9]+ examples?,' "$OUT/rspec-$i.log" || { echo "shard $i: no summary"; rc=1; }
+  done
+  grep -hE '^rspec \./spec' "$OUT"/rspec-*.log
+  return $rc
+}
+
+run_job() { # name
+  local start=$SECONDS note
+  if "job_$1" >"$OUT/$1.log" 2>&1; then
+    note="passed in $((SECONDS - start)) s"
+    [ "$1" = rspec ] && note="$(awk '/ examples?,/ {e+=$1; f+=$3} END {print e" examples, "f" failures"}' "$OUT/rspec.log"), $((SECONDS - start)) s"
+    log "OK   $1: $note"
+    status "$SHA" "$1" success "$note"
+  else
+    log "FAIL $1 (see $OUT/$1.log)"
+    status "$SHA" "$1" failure "failed after $((SECONDS - start)) s"
+    return 1
+  fi
+}
+
+run() {
+  local jobs=(javascript biome rubocop bundler-audit rspec) j pids=() rc=0
+  SHA=$(git -C "$GIT_DIR_SRC" rev-parse --verify "$1^{commit}") || return 2
+  git -C "$GIT_DIR_SRC" fetch -q origin master || return 2
+  BASE=$(git -C "$GIT_DIR_SRC" rev-parse origin/master)
+  OUT="$ROOT/logs/$SHA"
+  SRC="$ROOT/src"
+  mkdir -p "$OUT"
+  rm -rf "$SRC"
+  # A plain clone lacks remote-tracking commits, so fetch both by id.
+  git init -q "$SRC" &&
+    git -C "$SRC" -c uploadpack.allowAnySHA1InWant=true fetch -q "$GIT_DIR_SRC" "$SHA" "$BASE" &&
+    git -C "$SRC" checkout -q --detach "$SHA" || return 2
+  for j in "${jobs[@]}"; do status "$SHA" "$j" pending "queued on the local runner"; done
+  trap cleanup EXIT
+  log "testing $SHA against $BASE"
+  if ! { start_containers "$SRC" && prepare; } >"$OUT/setup.log" 2>&1; then
+    log "FAIL setup (see $OUT/setup.log)"
+    for j in "${jobs[@]}"; do status "$SHA" "$j" error "setup failed"; done
+    return 1
+  fi
+  log "setup done"
+  for j in javascript biome rubocop bundler-audit; do run_job "$j" & pids+=($!); done
+  for j in "${pids[@]}"; do wait "$j" || rc=1; done
+  # The server is shared with production: one heavy test run at a time.
+  log "waiting for the heavy test lock"
+  exec 8>"$HEAVY_LOCK"
+  flock 8
+  log "running rspec in $SHARDS shards"
+  run_job rspec || rc=1
+  flock -u 8
+  return $rc
+}
+
+poll() {
+  local sha rc=0
+  git -C "$GIT_DIR_SRC" fetch -q origin || return 2
+  while read -r sha; do
+    [ -n "$sha" ] || continue
+    # Skip heads that already have a finished rspec result.
+    gh api "repos/$REPO/commits/$sha/status" \
+      --jq '.statuses[] | select(.context=="local-ci/rspec") | .state' |
+      grep -qE 'success|failure' && continue
+    "$0" run "$sha" </dev/null || rc=1
+  done < <(gh pr list -R "$REPO" --json headRefOid,isCrossRepository \
+    --jq '.[] | select(.isCrossRepository | not) | .headRefOid')
+  return $rc
+}
+
+mkdir -p "$ROOT"
+case "${1:-}" in
+  run)
+    exec 9>"$ROOT/lock"
+    flock 9
+    run "${2:?usage: bin/local-ci run <sha>}"
+    ;;
+  poll) poll ;;
+  *)
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
