@@ -9,7 +9,10 @@ export default class extends Controller {
     // On phones the panel isn't toggled from the pill anymore (the pill opens
     // the Timeline sheet), so a restored-open panel would have no way closed.
     const panelState = sessionStorage.getItem("mapControlsPanelState")
-    if (panelState === "visible" && window.matchMedia("(min-width: 1024px)").matches) {
+    if (
+      panelState === "visible" &&
+      window.matchMedia("(min-width: 1024px)").matches
+    ) {
       this.showPanel()
     }
 
@@ -86,10 +89,7 @@ export default class extends Controller {
     const el = document.querySelector('[data-controller~="timeline-feed"]')
     const tf =
       el &&
-      this.application.getControllerForElementAndIdentifier(
-        el,
-        "timeline-feed",
-      )
+      this.application.getControllerForElementAndIdentifier(el, "timeline-feed")
     if (tf?.navigateToDay) {
       tf.navigateToDay(date)
       this.applyDay(date)
@@ -140,7 +140,8 @@ export default class extends Controller {
 
     // Update icon to chevron-up (the icon only exists on layouts that still
     // render a dropdown toggle).
-    const currentIcon = this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
+    const currentIcon =
+      this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
     if (currentIcon) {
       currentIcon.classList.remove("lucide-chevron-down")
       currentIcon.classList.add("lucide-chevron-up")
@@ -152,7 +153,8 @@ export default class extends Controller {
     this.panelTarget.classList.add("hidden")
 
     // Update icon to chevron-down
-    const currentIcon = this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
+    const currentIcon =
+      this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
     if (currentIcon) {
       currentIcon.classList.remove("lucide-chevron-up")
       currentIcon.classList.add("lucide-chevron-down")
