@@ -1112,12 +1112,16 @@ export default class extends Controller {
 
   // Preview → live 3D navigation.
   startNav() {
-    this.element.style.height = "62vh"
     try {
       window.dawarichDirections?.startNav()
     } catch (_) {
       /* noop */
     }
+    if (!window.dawarichDirections?.tracking) return // no route yet
+    // Lowest detent: banner and End button fit, the rest is map. The turn list
+    // is one drag up.
+    this.element.style.height = "34vh"
+    this.directionsTarget.parentElement.scrollTop = 0
   }
 
   // End navigation → back to the route preview.

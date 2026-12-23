@@ -121,3 +121,19 @@ test("the picker says when it is searching and when nothing matches", async () =
   await wait(260)
   assert.match(sheet.endpointResultsTarget.innerHTML, /No matches/)
 })
+
+test("navigation shrinks the sheet, but only once it is running", () => {
+  const { sheet } = picker()
+  sheet.element.style.height = "48vh"
+  sheet.directionsTarget = { parentElement: { scrollTop: 120 } }
+  const directions = { tracking: false, startNav() {} }
+  window.dawarichDirections = directions
+  sheet.startNav()
+  assert.equal(sheet.element.style.height, "48vh")
+  directions.startNav = () => {
+    directions.tracking = true
+  }
+  sheet.startNav()
+  assert.equal(sheet.element.style.height, "34vh")
+  assert.equal(sheet.directionsTarget.parentElement.scrollTop, 0)
+})
