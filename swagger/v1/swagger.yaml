@@ -1870,6 +1870,18 @@ paths:
         description: Search query (minimum 2 characters)
         schema:
           type: string
+      - name: lat
+        in: query
+        required: false
+        description: Latitude to rank results around (needs lon)
+        schema:
+          type: number
+      - name: lon
+        in: query
+        required: false
+        description: Longitude to rank results around (needs lat)
+        schema:
+          type: number
       responses:
         '200':
           description: suggestions found

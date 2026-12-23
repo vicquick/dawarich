@@ -81,6 +81,10 @@ RSpec.describe 'Locations API', type: :request do
       parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
       parameter name: :q, in: :query, type: :string, required: true,
                 description: 'Search query (minimum 2 characters)'
+      parameter name: :lat, in: :query, type: :number, required: false,
+                description: 'Latitude to rank results around (needs lon)'
+      parameter name: :lon, in: :query, type: :number, required: false,
+                description: 'Longitude to rank results around (needs lat)'
 
       response '200', 'suggestions found' do
         schema type: :object,

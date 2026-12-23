@@ -8,6 +8,7 @@ require 'resolv'
 # server-side to GeoJSON so the MapLibre frontend can render it directly.
 class Api::V1::RoutingController < ApiController
   VALID_COSTINGS = %w[auto bicycle pedestrian bus truck motor_scooter].freeze
+  VALID_LANGUAGES = %w[de-DE en-US].freeze
 
   def directions
     locations = parse_locations
@@ -20,7 +21,7 @@ class Api::V1::RoutingController < ApiController
       locations: locations,
       costing: costing,
       alternates: 2, # ask Valhalla for up to 2 alternative routes
-      directions_options: { units: 'kilometers' }
+      directions_options: { units: 'kilometers', language: directions_language }
     }
 
     response = valhalla_post('/route', body)
@@ -44,9 +45,14 @@ class Api::V1::RoutingController < ApiController
     to   = parse_point(params[:to])
     return render_error('Need from and to {lat,lon}') unless from && to
 
+    time = parse_transit_time
+    return render_error('Invalid time') if params[:time].present? && time.nil?
+
     # Prefer MOTIS (lighter engine + correct regional feeds); fall back to OTP2.
     motis = ENV['MOTIS_URL'].presence
-    return transit_motis(pin_ipv4(motis), from, to) if motis
+    return transit_motis(pin_ipv4(motis), from, to, time) if motis
+    # The OTP query below only knows "now"; don't pass that off as another time.
+    return render(json: { error: 'transit_unavailable' }, status: :service_unavailable) if time
 
     otp = ENV['OTP_URL'].presence
     return render(json: { error: 'transit_unavailable' }, status: :service_unavailable) unless otp
@@ -68,18 +74,21 @@ class Api::V1::RoutingController < ApiController
   end
 
   # MOTIS (motis-project) GET /api/v1/plan — fromPlace/toPlace as "lat,lon", ISO time.
-  def transit_motis(base, from, to)
+  def transit_motis(base, from, to, time = nil)
+    arrive_by = time.present? && ActiveModel::Type::Boolean.new.cast(params[:arrive_by]).present?
     resp = Faraday.get("#{base}/api/v1/plan") do |r|
       r.params['fromPlace'] = "#{from[:lat]},#{from[:lon]}"
       r.params['toPlace']   = "#{to[:lat]},#{to[:lon]}"
-      r.params['time']      = Time.now.utc.iso8601
-      r.params['arriveBy']  = 'false'
+      r.params['time']      = (time || Time.current).utc.iso8601
+      r.params['arriveBy']  = arrive_by.to_s
       r.options.timeout = 25
       r.options.open_timeout = 5
     end
     return render_error("Transit engine error: #{resp.status}", :bad_gateway) unless resp.success?
 
     its = Oj.load(resp.body)['itineraries'] || []
+    # Arriving by a time: the latest departure that still makes it comes first.
+    its = its.sort_by { |it| it['startTime'].to_s }.reverse if arrive_by
     render json: { itineraries: its.map { |it| build_motis_itinerary(it) } }, status: :ok
   rescue Faraday::Error, Net::OpenTimeout, Net::ReadTimeout
     render json: { error: 'transit_unavailable' }, status: :service_unavailable
@@ -139,8 +148,9 @@ class Api::V1::RoutingController < ApiController
     states = GERMAN_STATES.select { |_, b| boxes_intersect?(bbox, b) }.keys.first(4)
     return render(json: EMPTY_FC) if states.empty?
 
-    feats = Rails.cache.fetch("napspan/#{states.join(',')}/#{cx.round(1)}/#{cy.round(1)}/#{radius}", expires_in: 5.minutes) do
-      states.flat_map { |st| napspan_events(key, st, cx, cy, radius) }
+    cache_key = "napspan/#{states.join(',')}/#{cx.round(1)}/#{cy.round(1)}/#{radius}"
+    feats = Rails.cache.fetch(cache_key, expires_in: 5.minutes) do
+      states.flat_map { |st| napspan_events(key, st, lng: cx, lat: cy, radius: radius) }
     end
     render json: { type: 'FeatureCollection', features: feats }
   rescue StandardError
@@ -163,16 +173,17 @@ class Api::V1::RoutingController < ApiController
     'DEU-BW' => [7.5, 47.5, 10.6, 49.8], 'DEU-BY' => [8.9, 47.2, 14.0, 50.6]
   }.freeze
 
-  def boxes_intersect?(a, b)
-    a[:min_lng] <= b[2] && a[:max_lng] >= b[0] && a[:min_lat] <= b[3] && a[:max_lat] >= b[1]
+  def boxes_intersect?(bbox, state)
+    bbox[:min_lng] <= state[2] && bbox[:max_lng] >= state[0] &&
+      bbox[:min_lat] <= state[3] && bbox[:max_lat] >= state[1]
   end
 
-  def napspan_events(key, jurisdiction, cx, cy, radius)
+  def napspan_events(key, jurisdiction, lng:, lat:, radius:)
     resp = Faraday.get('https://api.napspan.com/api/v1/events') do |r|
       r.headers['X-API-Key'] = key
       r.params['jurisdiction'] = jurisdiction
-      r.params['lat'] = cy
-      r.params['lng'] = cx
+      r.params['lat'] = lat
+      r.params['lng'] = lng
       r.params['radius_km'] = radius
       r.params['status'] = 'active'
       r.params['limit'] = 200
@@ -201,31 +212,30 @@ class Api::V1::RoutingController < ApiController
   # NAPSPAN events carry a GeoJSON Point or LineString in `location`; fall back to
   # the flat lat/lng. Keep the native geometry so the map can draw closures as
   # lines and incidents as points.
-  def napspan_geometry(e)
-    loc = e['location']
+  def napspan_geometry(event)
+    loc = event['location']
     type = loc.is_a?(Hash) ? loc['type'] : nil
     coords = loc.is_a?(Hash) ? loc['coordinates'] : nil
+    point = nil
 
     case type
     when 'LineString'
-      pts = Array(coords).filter_map { |c| float_pair(c) }
+      pts = Array(coords).filter_map { |pair| float_pair(pair) }
       return { type: 'LineString', coordinates: pts } if pts.size >= 2
 
-      pt = pts.first || float_pair([e['longitude'], e['latitude']])
-      pt && { type: 'Point', coordinates: pt }
+      point = pts.first
     when 'Point'
-      pt = float_pair(coords) || float_pair([e['longitude'], e['latitude']])
-      pt && { type: 'Point', coordinates: pt }
-    else
-      pt = float_pair([e['longitude'], e['latitude']])
-      pt && { type: 'Point', coordinates: pt }
+      point = float_pair(coords)
     end
+
+    point ||= float_pair([event['longitude'], event['latitude']])
+    point && { type: 'Point', coordinates: point }
   end
 
-  def float_pair(c)
-    return nil unless c.is_a?(Array) && c[0] && c[1] && !c[0].is_a?(Array)
+  def float_pair(pair)
+    return nil unless pair.is_a?(Array) && pair[0] && pair[1] && !pair[0].is_a?(Array)
 
-    [c[0].to_f, c[1].to_f]
+    [pair[0].to_f, pair[1].to_f]
   end
 
   def parse_bbox(params)
@@ -281,8 +291,19 @@ class Api::V1::RoutingController < ApiController
     host.include?('://') ? host : "#{scheme}://#{host}"
   end
 
+  def directions_language
+    VALID_LANGUAGES.include?(params[:language]) ? params[:language] : 'en-US'
+  end
+
+  def parse_transit_time
+    Time.iso8601(params[:time].to_s)
+  rescue ArgumentError
+    nil
+  end
+
   def parse_point(raw)
     return nil if raw.blank?
+
     raw = JSON.parse(raw) if raw.is_a?(String)
     lat = raw['lat'] || raw[:lat]
     lon = raw['lon'] || raw[:lon]
@@ -293,8 +314,8 @@ class Api::V1::RoutingController < ApiController
 
   # Compact one OTP itinerary: total times + each leg (mode, line, headsign,
   # stops, decoded geometry for drawing).
-  def build_itinerary(it)
-    legs = Array(it['legs']).map do |l|
+  def build_itinerary(itinerary)
+    legs = Array(itinerary['legs']).map do |l|
       route = l['route'] || {}
       {
         mode: l['mode'],
@@ -311,11 +332,11 @@ class Api::V1::RoutingController < ApiController
       }
     end
     {
-      start_time: it['startTime'],
-      end_time: it['endTime'],
-      duration_s: it['duration'],
-      walk_distance_m: it['walkDistance'],
-      transfers: it['numberOfTransfers'],
+      start_time: itinerary['startTime'],
+      end_time: itinerary['endTime'],
+      duration_s: itinerary['duration'],
+      walk_distance_m: itinerary['walkDistance'],
+      transfers: itinerary['numberOfTransfers'],
       legs: legs
     }
   end
@@ -331,17 +352,23 @@ class Api::V1::RoutingController < ApiController
     coords = []
     factor = 10.0**precision
     while index < str.length
-      shift = 0; result = 0
+      shift = 0
+      result = 0
       loop do
-        b = str[index].ord - 63; index += 1
-        result |= (b & 0x1f) << shift; shift += 5
+        b = str[index].ord - 63
+        index += 1
+        result |= (b & 0x1f) << shift
+        shift += 5
         break if b < 0x20
       end
       lat += (result.odd? ? ~(result >> 1) : (result >> 1))
-      shift = 0; result = 0
+      shift = 0
+      result = 0
       loop do
-        b = str[index].ord - 63; index += 1
-        result |= (b & 0x1f) << shift; shift += 5
+        b = str[index].ord - 63
+        index += 1
+        result |= (b & 0x1f) << shift
+        shift += 5
         break if b < 0x20
       end
       lng += (result.odd? ? ~(result >> 1) : (result >> 1))
@@ -351,8 +378,8 @@ class Api::V1::RoutingController < ApiController
   end
 
   # Map a MOTIS itinerary to the same shape the frontend consumes.
-  def build_motis_itinerary(it)
-    legs = Array(it['legs']).map do |l|
+  def build_motis_itinerary(itinerary)
+    legs = Array(itinerary['legs']).map do |l|
       geo = l['legGeometry'] || {}
       {
         mode: motis_mode(l['mode']),
@@ -370,11 +397,11 @@ class Api::V1::RoutingController < ApiController
       }
     end
     {
-      start_time: iso_ms(it['startTime']),
-      end_time: iso_ms(it['endTime']),
-      duration_s: it['duration'],
+      start_time: iso_ms(itinerary['startTime']),
+      end_time: iso_ms(itinerary['endTime']),
+      duration_s: itinerary['duration'],
       walk_distance_m: nil,
-      transfers: it['transfers'],
+      transfers: itinerary['transfers'],
       legs: legs
     }
   end

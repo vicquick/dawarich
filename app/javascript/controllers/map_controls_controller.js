@@ -9,7 +9,10 @@ export default class extends Controller {
     // On phones the panel isn't toggled from the pill anymore (the pill opens
     // the Timeline sheet), so a restored-open panel would have no way closed.
     const panelState = sessionStorage.getItem("mapControlsPanelState")
-    if (panelState === "visible" && window.matchMedia("(min-width: 1024px)").matches) {
+    if (
+      panelState === "visible" &&
+      window.matchMedia("(min-width: 1024px)").matches
+    ) {
       this.showPanel()
     }
 
@@ -50,10 +53,13 @@ export default class extends Controller {
   }
 
   goToday() {
+    this.navigateToDay(this.today())
+  }
+
+  today() {
     // Local today, not UTC — near midnight toISOString() lands on the wrong day.
     const now = new Date()
-    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
-    this.navigateToDay(iso)
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
   }
 
   stepDay(delta) {
@@ -72,7 +78,8 @@ export default class extends Controller {
   currentDay() {
     const params = new URLSearchParams(window.location.search)
     const explicit = params.get("date")
-    if (explicit) return explicit
+    if (explicit === "today") return this.today() // links from Places, Visits
+    if (/^\d{4}-\d{2}-\d{2}$/.test(explicit || "")) return explicit
     const endAt = params.get("end_at")
     if (endAt && /^\d{4}-\d{2}-\d{2}/.test(endAt)) return endAt.slice(0, 10)
     return this.dateValue || null
@@ -86,10 +93,7 @@ export default class extends Controller {
     const el = document.querySelector('[data-controller~="timeline-feed"]')
     const tf =
       el &&
-      this.application.getControllerForElementAndIdentifier(
-        el,
-        "timeline-feed",
-      )
+      this.application.getControllerForElementAndIdentifier(el, "timeline-feed")
     if (tf?.navigateToDay) {
       tf.navigateToDay(date)
       this.applyDay(date)
@@ -140,7 +144,8 @@ export default class extends Controller {
 
     // Update icon to chevron-up (the icon only exists on layouts that still
     // render a dropdown toggle).
-    const currentIcon = this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
+    const currentIcon =
+      this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
     if (currentIcon) {
       currentIcon.classList.remove("lucide-chevron-down")
       currentIcon.classList.add("lucide-chevron-up")
@@ -152,7 +157,8 @@ export default class extends Controller {
     this.panelTarget.classList.add("hidden")
 
     // Update icon to chevron-down
-    const currentIcon = this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
+    const currentIcon =
+      this.hasToggleIconTarget && this.toggleIconTarget.querySelector("svg")
     if (currentIcon) {
       currentIcon.classList.remove("lucide-chevron-up")
       currentIcon.classList.add("lucide-chevron-down")

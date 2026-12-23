@@ -58,6 +58,23 @@ RSpec.describe LocationSearch::GeocodingService do
       end
     end
 
+    context 'with a position to search near' do
+      before { allow(Geocoder).to receive(:search).and_return([]) }
+
+      it 'ranks results around it' do
+        described_class.new(query, near: [52.52, 13.41]).search
+
+        expect(Geocoder).to have_received(:search)
+          .with(query, limit: 10, bias: { latitude: 52.52, longitude: 13.41, scale: 0.5 })
+      end
+
+      it 'ignores a position outside the valid range' do
+        described_class.new(query, near: [95.0, 13.41]).search
+
+        expect(Geocoder).to have_received(:search).with(query, limit: 10)
+      end
+    end
+
     context 'with blank query' do
       let(:service) { described_class.new('') }
 
