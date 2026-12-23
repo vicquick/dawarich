@@ -331,6 +331,27 @@ headers: headers
         end
       end
 
+      context 'with the map position' do
+        before do
+          allow_any_instance_of(LocationSearch::GeocodingService).to receive(:search).and_call_original
+          allow(Geocoder).to receive(:search).and_return([])
+        end
+
+        it 'searches around it' do
+          get '/api/v1/locations/suggestions', params: { q: 'Kaufland', lat: '52.52', lon: '13.41' }, headers: headers
+
+          expect(response).to have_http_status(:ok)
+          expect(Geocoder).to have_received(:search)
+            .with('Kaufland', hash_including(bias: hash_including(latitude: 52.52, longitude: 13.41)))
+        end
+
+        it 'searches everywhere without one' do
+          get '/api/v1/locations/suggestions', params: { q: 'Kaufland' }, headers: headers
+
+          expect(Geocoder).to have_received(:search).with('Kaufland', limit: 10)
+        end
+      end
+
       context 'with short search query' do
         it 'returns empty suggestions for queries shorter than 2 characters' do
           get '/api/v1/locations/suggestions', params: { q: 'a' }, headers: headers

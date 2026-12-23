@@ -22,7 +22,7 @@ class Api::V1::LocationsController < ApiController
 
   def suggestions
     if search_query.present? && search_query.length >= 2
-      suggestions = LocationSearch::GeocodingService.new(search_query).search
+      suggestions = LocationSearch::GeocodingService.new(search_query, near: search_near).search
 
       # Format suggestions for the frontend
       formatted_suggestions = suggestions.map do |suggestion|
@@ -49,6 +49,10 @@ class Api::V1::LocationsController < ApiController
 
   def search_query
     params[:q]&.strip
+  end
+
+  def search_near
+    [params[:lat].to_f, params[:lon].to_f] if coordinate_search?
   end
 
   def search_params

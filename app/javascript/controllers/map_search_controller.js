@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { searchBiasParams } from "maps_maplibre/utils/search_bias"
 
 // Floating Google-Maps-style search (vicquick fork). Owns the top of the map.
 // Empty focus → Home/Work shortcuts + recent searches + category chips. Typing
@@ -389,7 +390,7 @@ export default class extends Controller {
   async searchGeocoder(q) {
     try {
       const res = await fetch(
-        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}${searchBiasParams(this.map)}`,
       )
       if (!res.ok) return []
       const data = await res.json()

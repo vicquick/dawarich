@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { searchBiasParams } from "maps_maplibre/utils/search_bias"
 import { attachSheetDrag } from "maps_maplibre/utils/sheet_drag"
 
 // Google-Maps-style place detail bottom sheet (vicquick fork).
@@ -857,6 +858,21 @@ export default class extends Controller {
     }
     this.endpointPickerTarget.hidden = false
     this.endpointInputTarget.value = ""
+    this.resetEndpointSearch()
+    this.showEndpointShortcut()
+    requestAnimationFrame(() => this.endpointInputTarget.focus())
+  }
+
+  // Forget the previous query: a late answer must not fill the list, and Enter
+  // must not pick a hit that is no longer on screen.
+  resetEndpointSearch() {
+    clearTimeout(this._epDebounce)
+    this._epRequest = (this._epRequest || 0) + 1
+    this._epList = []
+    return this._epRequest
+  }
+
+  showEndpointShortcut() {
     // "Your location" shortcut only when editing the START point.
     this.endpointResultsTarget.innerHTML =
       this._editing === "start"
@@ -868,7 +884,10 @@ export default class extends Controller {
         window.dawarichDirections?.useMyLocation()
         this.closeEndpointPicker()
       })
-    requestAnimationFrame(() => this.endpointInputTarget.focus())
+  }
+
+  showEndpointNote(text) {
+    this.endpointResultsTarget.innerHTML = `<li class="px-3 py-2 text-sm opacity-60" role="status">${this.esc(text)}</li>`
   }
 
   // Re-render the trip rows (start label, end label, waypoint rows) from the
@@ -970,6 +989,7 @@ export default class extends Controller {
     const wasOpen =
       this.hasEndpointPickerTarget && !this.endpointPickerTarget.hidden
     if (!wasOpen && !this._mapLayer) return
+    this.resetEndpointSearch()
     if (this.hasEndpointPickerTarget) this.endpointPickerTarget.hidden = true
     if (wasOpen) this.element.style.transform = "translateY(0)" // restore the sheet
     if (this._mapLayer) {
@@ -992,12 +1012,15 @@ export default class extends Controller {
   }
 
   endpointSearch() {
-    clearTimeout(this._epDebounce)
+    const request = this.resetEndpointSearch()
     const q = this.endpointInputTarget.value.trim()
-    if (q.length < 2) return
+    if (q.length < 2) return this.showEndpointShortcut()
+    this.showEndpointNote("Searching…")
     this._epDebounce = setTimeout(async () => {
       const [saved, geo] = await Promise.all([this._epSaved(q), this._epGeo(q)])
+      if (request !== this._epRequest) return
       const list = [...saved, ...geo].slice(0, 8)
+      if (!list.length) return this.showEndpointNote("No matches")
       this._epList = list
       this.endpointResultsTarget.innerHTML = list
         .map(
@@ -1068,7 +1091,7 @@ export default class extends Controller {
   async _epGeo(q) {
     try {
       const r = await fetch(
-        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}${searchBiasParams(window.dawarichMap)}`,
       )
       if (!r.ok) return []
       return (

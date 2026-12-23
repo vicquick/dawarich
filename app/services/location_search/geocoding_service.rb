@@ -3,9 +3,15 @@
 module LocationSearch
   class GeocodingService
     MAX_RESULTS = 10
+    # Photon's location_bias_scale: 0 ranks by distance only, 1 by prominence only.
+    # Measured: at 0.2 "München" searched from Berlin gave streets in Berlin,
+    # at 1 a supermarket chain came back from the other end of the country.
+    BIAS_SCALE = 0.5
 
-    def initialize(query)
+    # near: [lat, lon] to rank results around, e.g. what the map shows
+    def initialize(query, near: nil)
       @query = query
+      @near = near
     end
 
     def search
@@ -23,13 +29,19 @@ module LocationSearch
 
     private
 
-    attr_reader :query
+    attr_reader :query, :near
 
     def perform_geocoding_search(query)
-      results = Geocoder.search(query, limit: MAX_RESULTS)
+      results = Geocoder.search(query, **search_options)
       return [] if results.blank?
 
       normalize_geocoding_results(results)
+    end
+
+    def search_options
+      return { limit: MAX_RESULTS } unless near && valid_coordinates?(*near)
+
+      { limit: MAX_RESULTS, bias: { latitude: near[0], longitude: near[1], scale: BIAS_SCALE } }
     end
 
     def normalize_geocoding_results(results)
