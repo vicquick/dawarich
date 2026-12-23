@@ -144,7 +144,7 @@ job_rspec() {
   done
   for i in "${!pids[@]}"; do
     wait "${pids[$i]}" && continue
-    rc=1
+    [ $rc = 2 ] || rc=1
     # Only failed examples can be repeated. Anything else is a broken shard.
     grep -qE '^rspec \./spec' "$OUT/rspec-$((i + 1)).log" &&
       ! grep -qE 'errors? occurred outside of examples' "$OUT/rspec-$((i + 1)).log" ||
