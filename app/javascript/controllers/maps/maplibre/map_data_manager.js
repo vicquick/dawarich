@@ -35,7 +35,15 @@ export class MapDataManager {
    * @param {Object} options - Loading options
    */
   async loadMapData(startDate, endDate, options = {}) {
-    const { showLoading = true, fitBounds = true } = options
+    const { showLoading = true } = options
+    // Stepping through days quickly starts a load before the last one is done.
+    // Only the newest may draw; a slow older day must not replace it.
+    this._loadId = (this._loadId || 0) + 1
+    const loadId = this._loadId
+    const superseded = () => loadId !== this._loadId
+    // A load that is replaced before it could frame its day hands that on.
+    const fitBounds = (options.fitBounds ?? true) || !!this._fitPending
+    this._fitPending = fitBounds
     this._hasFittedBounds = false
 
     performanceMonitor.mark("load-map-data")
@@ -61,6 +69,7 @@ export class MapDataManager {
         tracksGeoJSON: EMPTY_GEOJSON,
         placesGeoJSON: EMPTY_GEOJSON,
       })
+      if (superseded()) return null
 
       // Visits load is windowed to the current map viewport. On first
       // load `getBounds()` may not have settled yet — fall back to an
@@ -81,11 +90,15 @@ export class MapDataManager {
       data = await this.dataLoader.fetchMapData(startDate, endDate, {
         viewportBounds,
         onUpdate: showLoading
-          ? (info) => this.controller.updateLoadingCounts(info)
+          ? (info) => {
+              if (!superseded()) this.controller.updateLoadingCounts(info)
+            }
           : null,
-        onLayerData: (source, geoJSON) =>
-          this._updateLayerBySource(source, geoJSON),
+        onLayerData: (source, geoJSON) => {
+          if (!superseded()) this._updateLayerBySource(source, geoJSON)
+        },
         onTracksLoaded: (tracksGeoJSON) => {
+          if (superseded()) return
           console.log(
             "[MapDataManager] Updating tracks layer from background load",
           )
@@ -106,12 +119,16 @@ export class MapDataManager {
           }
         },
         onPhotosLoaded: (photosGeoJSON) => {
+          if (superseded()) return
           console.log(
             "[MapDataManager] Updating photos layer from background load",
           )
           this._updatePhotosLayer(photosGeoJSON)
         },
       })
+
+      if (superseded()) return null
+      this._fitPending = false
 
       // 3. Store visits for filtering
       this.filterManager.setAllVisits(data.visits)
@@ -156,6 +173,8 @@ export class MapDataManager {
 
       return data
     } catch (error) {
+      if (superseded()) return null
+      this._fitPending = false
       console.error("[MapDataManager] Failed to load map data:", error)
       if (showLoading) {
         this.controller.hideProgress()
@@ -183,7 +202,11 @@ export class MapDataManager {
       // Safety net: if the counter didn't complete (e.g. no sources expected,
       // or the user has every layer disabled), ensure the badge is dismissed
       // after a short delay so it doesn't linger forever.
-      if (showLoading && this.controller.hasProgressBadgeTarget) {
+      if (
+        showLoading &&
+        !superseded() &&
+        this.controller.hasProgressBadgeTarget
+      ) {
         const badge = this.controller.progressBadgeTarget
         if (
           badge.classList.contains("visible") &&

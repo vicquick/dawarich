@@ -447,3 +447,22 @@ test("the tiled-rendering inactive note is translated with plural forms", async 
     delete globalThis.__settingsManagerTranslate
   }
 })
+
+test("picking a basemap rebuilds the layers and leaves the camera alone", async () => {
+  const loads = []
+  const style = { version: 8, sources: {}, layers: [] }
+  for (const pick of ["selectBasemap", "applyBasemap"]) {
+    const controller = await styleSwapController({
+      getMapStyle: async () => style,
+    })
+    controller.map.listeners.idle = []
+    controller.controller.loadMapData = (options) => loads.push(options)
+    await controller[pick]("dark")
+    assert.deepEqual(controller.map.setStyleCalls.at(-1), {
+      style,
+      options: { diff: false },
+    })
+    controller.map.emit("style.load")
+  }
+  assert.deepEqual(loads, [{ fitBounds: false }, { fitBounds: false }])
+})

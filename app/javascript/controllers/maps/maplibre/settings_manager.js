@@ -715,9 +715,10 @@ export class SettingsController {
   // Reload layers after a style change. setStyle replaces the whole style
   // document — including the projection — so globe mode must be restored
   // or every style/theme change silently drops back to mercator.
+  // The camera stays where the user is looking.
   restoreStyleLayers() {
     this.restoreGlobeProjection()
-    this.controller.loadMapData()
+    this.controller.loadMapData({ fitBounds: false })
   }
 
   applyUserStyleUrl(styleUrl, styleName) {
@@ -776,10 +777,7 @@ export class SettingsController {
       disabledPoiGroups: this.settings.disabledPoiGroups || [],
     })
     this.layerManager.clearLayerReferences()
-    this.map.setStyle(style)
-    this.map.once("style.load", () => {
-      this.controller.loadMapData()
-    })
+    this.swapStyle(style)
   }
 
   // vicquick fork: user-chosen basemap from the Layers control. Vector bases
@@ -801,12 +799,10 @@ export class SettingsController {
       })
     }
     this.layerManager.clearLayerReferences()
-    this.map.setStyle(style)
-    // "idle" fires reliably after EACH setStyle settles (unlike "style.load",
-    // which can no-op on a 2nd+ swap and drop the data overlays). Re-add data
-    // + the incidents overlay once the new basemap has rendered.
+    this.swapStyle(style)
+    // The incidents overlay is not part of the map data; re-add it once the new
+    // basemap has rendered.
     this.map.once("idle", () => {
-      this.controller.loadMapData()
       setTimeout(() => {
         try {
           window.dawarichTraffic?.refresh?.()

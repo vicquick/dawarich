@@ -112,12 +112,16 @@ export default class extends Controller {
       this.boundStreamRender,
     )
 
+    this.boundPopState = this.showDayFromHistory.bind(this)
+    window.addEventListener("popstate", this.boundPopState)
+
     // URL params may drive initial day/status/place selection
     this.hydrateFromUrl()
   }
 
   disconnect() {
     document.removeEventListener("keydown", this.boundKeyHandler)
+    window.removeEventListener("popstate", this.boundPopState)
     document.removeEventListener("timeline:open-visit", this.boundOpenVisit)
     document.removeEventListener("timeline:open-track", this.boundOpenTrack)
     if (this.boundCalendarLoad) {
@@ -333,12 +337,8 @@ export default class extends Controller {
     //   2. URL + top-of-page date form so browser state is consistent
     //   3. `timeline-feed:date-navigated` event — the maplibre controller
     //      refetches all enabled layers for the new range and fits bounds.
-    this.applySelectedDayUI(date)
-
     const startAtLocal = `${date}T00:00:00`
     const endAtLocal = `${date}T23:59:59`
-
-    this.alignRangeInputsToDay(date)
 
     const params = new URLSearchParams(window.location.search)
     params.set("start_at", startAtLocal)
@@ -346,6 +346,23 @@ export default class extends Controller {
     params.set("panel", "timeline")
     params.set("date", date)
     window.history.pushState({}, "", `/map?${params.toString()}`)
+    this.showDay(date)
+  }
+
+  // Back/forward over days that navigateToDay pushed. Entries that belong to
+  // Turbo are left to Turbo.
+  showDayFromHistory(event) {
+    if (event.state?.turbo) return
+    const date = new URLSearchParams(window.location.search).get("date")
+    if (date) this.showDay(date)
+  }
+
+  showDay(date) {
+    this.applySelectedDayUI(date)
+    this.alignRangeInputsToDay(date)
+
+    const startAtLocal = `${date}T00:00:00`
+    const endAtLocal = `${date}T23:59:59`
 
     document.dispatchEvent(
       new CustomEvent("timeline-feed:date-navigated", {
