@@ -30,6 +30,8 @@ export class DirectionsManager {
     this.arrived = false
     this.wakeLock = null
     this._request = 0 // newest route/locate request; older answers are dropped
+    this._pending = false // locating or routing
+    this._startWhenReady = false // Start was tapped while pending
     this._altListeners = []
     this.boundPosition = this.onPosition.bind(this)
     this.boundStyleData = () => this.restoreAfterStyleChange()
@@ -136,6 +138,7 @@ export class DirectionsManager {
     this.endMarker = null
     this.manualStart = false
     this._request++ // drop answers still on their way
+    this.settle()
     this.lastRerouteAt = -Infinity
     this.offRouteFixes = 0
     this.arrived = false
@@ -179,6 +182,7 @@ export class DirectionsManager {
   // Public-transport routing via OTP2 (all-Germany GTFS).
   async computeTransit() {
     if (!this.start || !this.end) return
+    this.settle()
     const request = ++this._request
     this.setStatus("Finding public transport…")
     this.routes = []
@@ -433,10 +437,12 @@ export class DirectionsManager {
   async useMyLocation() {
     if (!this.map) return
     const request = ++this._request
+    this._pending = true
     this.setStatus("Locating you…")
     const here = await this.currentLocation()
     if (request !== this._request) return
     if (!here) {
+      this.settle()
       this.setStatus(DirectionsManager.NO_LOCATION)
       return
     }
@@ -630,10 +636,12 @@ export class DirectionsManager {
     this.showState("preview")
     this.setStatus("Locating you…")
     const request = ++this._request
+    this._pending = true
     const here = await this.currentLocation()
     // Closed, or another place/start picked while the GPS was still searching.
     if (request !== this._request) return
     if (!here) {
+      this.settle()
       this.setStatus(DirectionsManager.NO_LOCATION)
       this._emitStops()
       return
@@ -650,8 +658,22 @@ export class DirectionsManager {
     return this.preview(lat, lon)
   }
 
+  // Locating/routing is over. Tells whether Start was tapped in the meantime.
+  settle() {
+    const start = this._startWhenReady
+    this._pending = false
+    this._startWhenReady = false
+    return start
+  }
+
   // Preview → live 3D turn-by-turn navigation.
   startNav() {
+    if (this._pending) {
+      // Also after a mode change: never drive the previous mode's route.
+      this._startWhenReady = true
+      this.setStatus("Starting as soon as the route is ready…")
+      return
+    }
     if (!this.end || !this.start || !this.routeCoords.length) return
     this.flatView = false
     this._spoken = {}
@@ -675,6 +697,7 @@ export class DirectionsManager {
     if (choices) choices.style.display = "none"
     this.updateGuidance(true)
     this._emitStops()
+    document.dispatchEvent(new CustomEvent("directions:started"))
   }
 
   // End navigation → back to the 2D route preview (keeps the route on screen).
@@ -1053,7 +1076,10 @@ export class DirectionsManager {
     if (!this.start || !this.end) return
     if (this.costing === "transit") return this.computeTransit()
     const request = ++this._request
-    this.setStatus(status)
+    this._pending = true
+    this.setStatus(
+      this._startWhenReady ? "Starting as soon as the route is ready…" : status,
+    )
     try {
       const res = await fetch(
         `/api/v1/directions?api_key=${encodeURIComponent(this.apiKey)}`,
@@ -1069,6 +1095,7 @@ export class DirectionsManager {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         if (request !== this._request) return
+        this.settle()
         this.setStatus(`No route: ${err.error || res.status}`)
         return
       }
@@ -1081,6 +1108,7 @@ export class DirectionsManager {
           ? [data]
           : []
       if (!this.routes.length) {
+        this.settle()
         this.setStatus("No route found")
         return
       }
@@ -1108,8 +1136,10 @@ export class DirectionsManager {
           this.updateGuidance(false)
         } else this.updateGuidance(false)
       })
+      if (this.settle()) this.startNav()
     } catch (e) {
       if (request !== this._request) return
+      this.settle()
       this.setStatus(`Routing failed: ${e.message}`)
     }
   }

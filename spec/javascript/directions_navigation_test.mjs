@@ -322,3 +322,41 @@ test("ending navigation frames the route without leftover padding", async () => 
   world.manager.stopNav()
   assert.equal(world.map.paddingWhenFitted.bottom, 0)
 })
+
+test("Start tapped while the route loads begins as soon as it is there", async () => {
+  const world = setup()
+  const loading = world.manager.preview(0.01, 0.02, "Goal")
+  world.manager.startNav()
+  assert.equal(world.manager.tracking, false)
+  assert.match(world.text("directions-status"), /Starting/)
+  await loading
+  await settle()
+  assert.equal(world.manager.tracking, true)
+})
+
+test("Start after a mode change waits for that mode's route", async () => {
+  const world = setup()
+  await preview(world)
+  world.manager.setCosting("auto")
+  world.manager.startNav()
+  assert.equal(world.manager.tracking, false)
+  await settle()
+  assert.equal(world.manager.tracking, true)
+})
+
+test("a failed route forgets the tapped Start", async () => {
+  const world = setup({ routes: [] })
+  const loading = world.manager.preview(0.01, 0.02, "Goal")
+  world.manager.startNav()
+  await loading
+  await settle()
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ routes: [route()] }),
+  })
+  world.manager.setCosting("auto")
+  await settle()
+  assert.equal(world.manager.routes.length, 1)
+  assert.equal(world.manager.tracking, false)
+})

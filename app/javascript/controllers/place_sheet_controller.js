@@ -38,6 +38,8 @@ export default class extends Controller {
     document.addEventListener("place-sheet:open", this.onOpen)
     this.onStops = (e) => this.renderStops(e.detail) // multi-stop trip rows
     document.addEventListener("directions:stops", this.onStops)
+    this.onStarted = () => this.navStarted()
+    document.addEventListener("directions:started", this.onStarted)
     this.onRestore = (e) => this.restoreSharedRoute(e.detail) // shared-link route
     document.addEventListener("directions:restore", this.onRestore)
     this.expanded = false
@@ -92,6 +94,7 @@ export default class extends Controller {
     document.removeEventListener("location-search:selected", this.onSelected)
     document.removeEventListener("place-sheet:open", this.onOpen)
     document.removeEventListener("directions:stops", this.onStops)
+    document.removeEventListener("directions:started", this.onStarted)
     document.removeEventListener("directions:restore", this.onRestore)
   }
 
@@ -1117,7 +1120,10 @@ export default class extends Controller {
     } catch (_) {
       /* noop */
     }
-    if (!window.dawarichDirections?.tracking) return // no route yet
+  }
+
+  // Live now, which can be a moment after the tap if the route was still loading.
+  navStarted() {
     // Lowest detent: banner and End button fit, the rest is map. The turn list
     // is one drag up.
     this.element.style.height = "34vh"

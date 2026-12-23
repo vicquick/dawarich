@@ -122,18 +122,14 @@ test("the picker says when it is searching and when nothing matches", async () =
   assert.match(sheet.endpointResultsTarget.innerHTML, /No matches/)
 })
 
-test("navigation shrinks the sheet, but only once it is running", () => {
+test("the sheet makes room for the map once navigation runs", () => {
   const { sheet } = picker()
   sheet.element.style.height = "48vh"
   sheet.directionsTarget = { parentElement: { scrollTop: 120 } }
-  const directions = { tracking: false, startNav() {} }
-  window.dawarichDirections = directions
+  window.dawarichDirections.startNav = () => {}
   sheet.startNav()
-  assert.equal(sheet.element.style.height, "48vh")
-  directions.startNav = () => {
-    directions.tracking = true
-  }
-  sheet.startNav()
+  assert.equal(sheet.element.style.height, "48vh", "still loading")
+  sheet.navStarted()
   assert.equal(sheet.element.style.height, "34vh")
   assert.equal(sheet.directionsTarget.parentElement.scrollTop, 0)
 })
