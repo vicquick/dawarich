@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'POST /api/v1/auth/apple', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:verifier_double) { instance_double(Auth::VerifyAppleToken) }
 
   before do
@@ -109,6 +111,40 @@ RSpec.describe 'POST /api/v1/auth/apple', type: :request do
         expect(existing.reload.provider).to be_nil
         expect(existing.reload.uid).to be_nil
       end
+
+      it 'rate-limited retry returns 429 verification_rate_limited with Retry-After and no second mailer' do
+        freeze_time do
+          # First collision seeds the rate-limit key and returns the genuine 202.
+          post '/api/v1/auth/apple', params: { id_token: 'fake_token' }
+          expect(response).to have_http_status(:accepted)
+
+          expect do
+            post '/api/v1/auth/apple', params: { id_token: 'fake_token' }
+          end.not_to have_enqueued_job(Users::MailerSendingJob)
+
+          expect(response).to have_http_status(:too_many_requests)
+          expect(response.headers['Retry-After']).to eq(
+            Auth::FindOrCreateOauthUser::LINK_EMAIL_RATE_LIMIT_WINDOW.to_i.to_s
+          )
+          body = JSON.parse(response.body)
+          expect(body['error']).to eq('verification_rate_limited')
+          expect(body['message']).to be_present
+          expect(existing.reload.provider).to be_nil
+          expect(existing.reload.uid).to be_nil
+        end
+      end
+
+      it 'reports the time left in the window, not the full window, in Retry-After' do
+        freeze_time do
+          post '/api/v1/auth/apple', params: { id_token: 'fake_token' }
+
+          travel 20.minutes
+          post '/api/v1/auth/apple', params: { id_token: 'fake_token' }
+
+          expect(response).to have_http_status(:too_many_requests)
+          expect(response.headers['Retry-After']).to eq(40.minutes.to_i.to_s)
+        end
+      end
     end
 
     # PR-A: the legacy silent-link path (Flipper-gated in PR-B) is removed.
@@ -179,7 +215,15 @@ RSpec.describe 'POST /api/v1/auth/apple', type: :request do
       )
     end
 
+    it 'requires the first administrator to finish setup before auto-registration' do
+      post '/api/v1/auth/apple', params: { id_token: 'fake_token' }
+
+      expect(response).to have_http_status(:forbidden)
+      expect(User.unscoped).not_to exist
+    end
+
     it 'creates the user in active status (not pending_payment)' do
+      create(:user, admin: true)
       expect do
         post '/api/v1/auth/apple', params: { id_token: 'fake_token' }
       end.to change(User, :count).by(1)
@@ -188,6 +232,25 @@ RSpec.describe 'POST /api/v1/auth/apple', type: :request do
       expect(user.status).to eq('active')
       expect(user.plan).to eq('pro')
       expect(user.active_until).to be > 900.years.from_now
+    end
+  end
+
+  context 'returning Apple user with 2FA' do
+    before do
+      create(:user, email: 'apple@example.com', provider: 'apple', uid: '000123.apple',
+                    otp_secret: User.generate_otp_secret, otp_required_for_login: true)
+      allow(DawarichSettings).to receive(:two_factor_available?).and_return(true)
+      allow(verifier_double).to receive(:call).and_return(sub: '000123.apple', email: 'apple@example.com')
+    end
+
+    it 'asks a client that can enter a code for one instead of handing out the api_key' do
+      post '/api/v1/auth/apple', params: { id_token: 'fake_token' },
+                                 headers: { 'X-Dawarich-Client-Capabilities' => 'otp_challenge' }
+
+      expect(response).to have_http_status(:accepted)
+      body = JSON.parse(response.body)
+      expect(body['two_factor_required']).to be(true)
+      expect(body).not_to have_key('api_key')
     end
   end
 end

@@ -4,6 +4,8 @@ class User < ApplicationRecord
   include UserFamily
   include Omniauthable
   include PlanScopable
+  include VisitedPlaces
+  include ConsentChoices
   include SoftDeletable # introduces default_scope and soft-delete methods
 
   # Per-record opt-out for the auto-trial / auto-activate after_commit hooks.
@@ -11,6 +13,8 @@ class User < ApplicationRecord
   # primarily mobile OAuth signups, where the user lands in :pending_payment
   # until their subscription source confirms a purchase.
   attr_accessor :skip_auto_trial
+
+  attr_accessor :skip_family_sync
 
   # Set by Omniauthable.from_omniauth. Post-create callbacks re-save the record,
   # which clears `previously_new_record?`, so signup-vs-login can't be read off
@@ -28,30 +32,53 @@ class User < ApplicationRecord
   has_many :stats,          dependent: :destroy
   has_many :exports,        dependent: :destroy
   has_many :posters,        dependent: :destroy
+  has_many :route_videos,   dependent: :destroy
   has_many :notifications,  dependent: :destroy
   has_many :areas,          dependent: :destroy
+  has_many :geofence_events, dependent: :delete_all
+  has_many :webhooks,       dependent: :delete_all
   has_many :visits,         dependent: :destroy
   has_many :visited_places, through: :visits, source: :place
   has_many :places,         dependent: :destroy
+  has_many :homes,          dependent: :destroy
   has_many :tags,           dependent: :destroy
+  has_many :service_settings, dependent: :destroy
   has_many :trips, dependent: :destroy
   has_many :stories, dependent: :destroy # vicquick fork: shareable trip animations
+  has_many :trip_sources, dependent: :destroy
+  has_many :place_duplicate_dismissals, dependent: :delete_all
+  has_many :trip_detection_dismissals, dependent: :delete_all
   has_many :tracks, dependent: :destroy
   has_many :flights, dependent: :destroy
   has_many :raw_data_archives, class_name: 'Points::RawDataArchive', dependent: :destroy
   has_many :digests, class_name: 'Users::Digest', dependent: :destroy
   has_many :notes, dependent: :destroy
   has_many :shared_links, dependent: :destroy
+  has_many :achievement_progresses, class_name: 'Achievements::Progress', dependent: :destroy
+  has_many :achievement_unlock_events, class_name: 'Achievements::UnlockEvent', dependent: :delete_all
+  has_many :user_achievements, dependent: :destroy
+  has_many :achievement_selections, class_name: 'Achievements::Selection', dependent: :destroy
+  has_many :achievement_collectibles, class_name: 'Achievements::Collectible', dependent: :destroy
+  has_many :achievement_city_selections, class_name: 'Achievements::CitySelection', dependent: :destroy
 
   after_create :create_api_key
+  after_initialize :normalize_nil_settings
+
   after_commit :activate, on: :create, if: -> { DawarichSettings.self_hosted? && !skip_auto_trial }
   after_commit :start_trial, on: :create, if: -> { !DawarichSettings.self_hosted? && !skip_auto_trial }
   after_commit :trigger_creation_webhook, on: :create,
                                             if: -> { !DawarichSettings.self_hosted? && skip_auto_trial }
   after_update :invalidate_plan_rate_limit_cache, if: :saved_change_to_plan?
+  after_update_commit :enqueue_family_auto_creation, if: :saved_change_to_plan?
+  after_update_commit :enqueue_family_member_sync, if: :saved_change_to_subscription_state?
   after_update :reset_archival_warnings, if: :saved_change_to_plan?
+  after_update :mark_stats_for_rebucketing, if: :saved_change_to_timezone_setting?
+  after_update_commit :enqueue_stats_rebuild, if: :saved_change_to_timezone_setting?
+  after_update_commit :enqueue_achievements_recheck, if: :achievements_reenabled?
+  after_update_commit :enqueue_trip_detection, if: :trip_detection_reenabled?
 
   before_save :sanitize_input
+  before_save :pause_family_location_sharing, if: :family_reenabled?
 
   validates :email, presence: true
   validates :reset_password_token, uniqueness: true, allow_nil: true
@@ -61,20 +88,42 @@ class User < ApplicationRecord
 
   scope :active_or_trial, -> { where(status: %i[active trial]) }
 
+  # Mirror SafeSettings.feature_enabled? before bulk jobs load users or scan their data.
+  scope :with_feature, lambda { |feature|
+    where("COALESCE(users.settings ->> ?, '') NOT IN (?)", "#{feature}_enabled",
+          ActiveModel::Type::Boolean::FALSE_VALUES.map(&:to_s).uniq)
+  }
+
   enum :status, { inactive: 0, active: 1, trial: 2, pending_payment: 3 }
   # prefix: :sub_source — the `none` value would otherwise generate a
   # `User#none?` predicate that collides with NilClass semantics in
   # conditional chains. Callers use `user.sub_source_none?` etc.
   enum :subscription_source, { none: 0, paddle: 1, apple_iap: 2, google_play: 3 }, default: :none, prefix: :sub_source
   enum :plan, { lite: 0, pro: 1, family: 2 }, default: :pro
-  # No default: nil means the user has not yet been prompted about the
-  # changelog widget. prefix avoids `granted?`/`declined?` collisions.
-  attribute :changelog_consent, :integer
-  enum :changelog_consent, { declined: 0, granted: 1 }, prefix: :changelog_consent
 
   MAX_FAILED_OTP_ATTEMPTS = 10
   OTP_LOCK_DURATION = 30.minutes
   OTP_LOCK_EMAIL_THROTTLE = 1.hour
+
+  # The last user can disappear in two stages. Neither stage makes this a fresh install.
+  def self.setup_complete?
+    unscoped.exists? || connection_pool.internal_metadata['first_admin_setup_complete'] == 'true'
+  end
+
+  def self.mark_setup_complete!
+    connection_pool.internal_metadata['first_admin_setup_complete'] = 'true'
+  end
+
+  # A disabled account keeps its admin flag, so re-enabling it restores the
+  # role, but it holds no admin rights while disabled. Every admin check
+  # (controllers, routes, views) goes through this predicate.
+  def admin?
+    super && !inactive?
+  end
+
+  def display_name
+    [first_name, last_name].filter_map { |part| part.to_s.strip.presence }.join(' ').presence || email
+  end
 
   def otp_locked?
     otp_locked_at.present? && otp_locked_at > OTP_LOCK_DURATION.ago
@@ -120,8 +169,26 @@ class User < ApplicationRecord
     provider.present?
   end
 
+  def settings_hash
+    settings.is_a?(Hash) ? settings : {}
+  end
+
   def safe_settings
-    Users::SafeSettings.new(settings, plan: plan)
+    Users::SafeSettings.new(settings, plan: entitlements.full_access? ? :pro : :lite)
+  end
+
+  # A non-secret per-user value the web app keys browser caches with (tile
+  # URLs, the map's last view), so one account's cached data never serves
+  # another on a shared browser. Derived from the API key, so it can't be
+  # guessed from a user id and it changes when the key is rotated.
+  def client_cache_scope
+    Digest::SHA256.hexdigest("client-cache-scope:#{api_key}").first(16)
+  end
+
+  # Reads the raw hash: the family gate runs on every ingested point, and
+  # safe_settings deep-dups the whole settings hash on each call.
+  def feature_enabled?(feature)
+    Users::SafeSettings.feature_enabled?(settings_hash, feature)
   end
 
   # Old rows can carry a settings container that is not an object at all, so the
@@ -175,59 +242,23 @@ class User < ApplicationRecord
     job = DataMigrations::RecalculateAnomaliesUserJob
     return false if settings.blank?
 
-    settings[job::QUEUED_SETTINGS_KEY].present? && settings[job::RECALCULATED_SETTINGS_KEY].blank?
-  end
-
-  # nil changelog_consent => user has not been shown the opt-in prompt yet.
-  def changelog_prompt_pending?
-    changelog_consent.nil?
-  end
-
-  def countries_visited
-    Rails.cache.fetch("dawarich/user_#{id}_countries_visited", expires_in: 1.day) do
-      countries_visited_uncached
-    end
-  end
-
-  def cities_visited
-    Rails.cache.fetch("dawarich/user_#{id}_cities_visited", expires_in: 1.day) do
-      cities_visited_uncached
-    end
-  end
-
-  def total_distance
-    Rails.cache.fetch("dawarich/user_#{id}_total_distance", expires_in: 1.day) do
-      total_distance_meters = stats.sum(:distance)
-      Stat.convert_distance(total_distance_meters, safe_settings.distance_unit)
-    end
-  end
-
-  def total_countries
-    countries_visited.size
-  end
-
-  def total_cities
-    cities_visited.size
+    settings_hash[job::QUEUED_SETTINGS_KEY].present? && settings_hash[job::RECALCULATED_SETTINGS_KEY].blank?
   end
 
   def total_reverse_geocoded_points
     StatsQuery.new(self).points_stats[:geocoded]
   end
 
-  def total_reverse_geocoded_points_without_data
-    points.where(geodata: {}).count
-  end
-
   def immich_integration_configured?
-    settings['immich_url'].present? && settings['immich_api_key'].present?
+    settings_hash['immich_url'].present? && settings_hash['immich_api_key'].present?
   end
 
   def photoprism_integration_configured?
-    settings['photoprism_url'].present? && settings['photoprism_api_key'].present?
+    settings_hash['photoprism_url'].present? && settings_hash['photoprism_api_key'].present?
   end
 
   def years_tracked
-    Rails.cache.fetch("dawarich/user_#{id}_years_tracked", expires_in: 1.day) do
+    Rails.cache.fetch(Cache::UserKeys.years_tracked(id), expires_in: 1.day) do
       sql = <<~SQL
         WITH RECURSIVE tracked_months AS (
           SELECT MAX(timestamp) AS timestamp
@@ -270,6 +301,13 @@ class User < ApplicationRecord
     end
   end
 
+  def own_subscription_live?
+    return false if sub_source_none?
+    return false unless active? || trial?
+
+    active_until&.future? || false
+  end
+
   def can_subscribe?
     (trial? || !active_until&.future?) && !DawarichSettings.self_hosted?
   end
@@ -307,67 +345,14 @@ class User < ApplicationRecord
 
   delegate :timezone, to: :safe_settings
 
+  def timezone_or_utc
+    timezone.presence || 'UTC'
+  end
+
   def timezone_iana
     raw = timezone.presence || Time.zone.name
     tz = ActiveSupport::TimeZone[raw] if raw
     tz ? tz.tzinfo.name : 'Etc/UTC'
-  end
-
-  # Aggregate countries from all stats' toponyms
-  # Only counts a country if the user spent meaningful time in at least one city
-  # (i.e., the country has non-empty cities array in at least one month)
-  def countries_visited_uncached
-    countries = Set.new
-
-    stats.find_each do |stat|
-      toponyms = stat.toponyms
-      next unless toponyms.is_a?(Array)
-
-      toponyms.each do |toponym|
-        next unless toponym.is_a?(Hash)
-        next if toponym['country'].blank?
-        next unless toponym['cities'].is_a?(Array) && toponym['cities'].any?
-
-        countries.add(toponym['country'])
-      end
-    end
-
-    countries.to_a.sort
-  end
-
-  # Aggregate cities from all stats' toponyms
-  # This respects min_minutes_spent_in_city since toponyms are already filtered
-  def cities_visited_uncached
-    cities = Set.new
-
-    stats.find_each do |stat|
-      toponyms = stat.toponyms
-      next unless toponyms.is_a?(Array)
-
-      toponyms.each do |toponym|
-        next unless toponym.is_a?(Hash)
-        next unless toponym['cities'].is_a?(Array)
-
-        toponym['cities'].each do |city|
-          next unless city.is_a?(Hash)
-
-          cities.add(city['city']) if city['city'].present?
-        end
-      end
-    end
-
-    cities.to_a.sort
-  end
-
-  def home_place_coordinates
-    home_tag = tags.find_by('LOWER(name) = ?', 'home')
-    return nil unless home_tag
-    return nil if home_tag.privacy_zone?
-
-    home_place = home_tag.places.first
-    return nil unless home_place
-
-    [home_place.latitude, home_place.longitude]
   end
 
   def supporter?
@@ -385,13 +370,90 @@ class User < ApplicationRecord
     end
 
     if safe_settings.supporter_github_username.present?
-      return Supporter::VerifyGithubUsername.new(safe_settings.supporter_github_username).call
+      github_info = Supporter::VerifyGithubUsername.new(safe_settings.supporter_github_username).call
+      return github_info if github_info[:supporter]
+    end
+
+    if DawarichSettings.self_hosted? && safe_settings.app_store_supporter?
+      return { supporter: true, platform: 'app_store' }
     end
 
     { supporter: false }
   end
 
   private
+
+  def normalize_nil_settings
+    return unless has_attribute?(:settings)
+
+    self.settings = {} if settings.nil?
+  end
+
+  def achievements_reenabled?
+    saved_change_to_settings? && feature_switched_on?(saved_change_to_settings, 'achievements')
+  end
+
+  def trip_detection_reenabled?
+    saved_change_to_settings? && feature_switched_on?(saved_change_to_settings, 'trip_detection')
+  end
+
+  def enqueue_trip_detection
+    Trips::DetectJob.schedule(id)
+  end
+
+  def family_reenabled?
+    will_save_change_to_settings? && feature_switched_on?(settings_change_to_be_saved, 'family')
+  end
+
+  def feature_switched_on?(change, feature)
+    before, after = change.map { |value| value.is_a?(Hash) ? value : {} }
+
+    !Users::SafeSettings.feature_enabled?(before, feature) && Users::SafeSettings.feature_enabled?(after, feature)
+  end
+
+  # A share stored before the feature went off, or written while it was off,
+  # must not resume on its own: turning family back on starts with sharing off.
+  def pause_family_location_sharing
+    return unless settings.is_a?(Hash) && settings.dig('family', 'location_sharing').is_a?(Hash)
+
+    settings['family']['location_sharing'] = { 'enabled' => false }
+  end
+
+  # Progress went stale while the feature was off. Recompute it without
+  # notifications so the user isn't flooded with everything earned meanwhile.
+  def enqueue_achievements_recheck
+    Achievements::CheckJob.perform_later(id, notify: false, oldest_timestamp: 0)
+  end
+
+  def saved_change_to_timezone_setting?
+    return false unless saved_change_to_settings?
+
+    before, after = saved_change_to_settings
+
+    before_timezone = before['timezone'] if before.is_a?(Hash)
+    after_timezone = after['timezone'] if after.is_a?(Hash)
+
+    before_timezone != after_timezone
+  end
+
+  def mark_stats_for_rebucketing
+    @stats_months_to_rebuild = stats.pluck(:year, :month)
+    return if @stats_months_to_rebuild.empty?
+
+    stats.update_all(calculation_version: 0, repair_deferred_at: Time.current)
+  end
+
+  def enqueue_stats_rebuild
+    months = @stats_months_to_rebuild
+    @stats_months_to_rebuild = nil
+    return if months.blank?
+
+    months.each do |year, month|
+      Stats::CalculatingJob
+        .set(wait: rand(0..Stats::BulkCalculator::REPAIR_JITTER.to_i).seconds)
+        .perform_later(id, year, month, notify_on_failure: false)
+    end
+  end
 
   def create_api_key
     self.api_key = SecureRandom.hex(32)
@@ -424,9 +486,32 @@ class User < ApplicationRecord
     Users::CreationWebhookJob.perform_later(id)
   end
 
+  def saved_change_to_subscription_state?
+    saved_change_to_plan? || saved_change_to_status? || saved_change_to_active_until?
+  end
+
+  def enqueue_family_member_sync
+    return if DawarichSettings.self_hosted?
+    return if skip_family_sync
+
+    family_id = Family::Membership.where(user_id: id).pick(:family_id)
+    return if family_id.blank?
+
+    Families::MemberSyncJob.perform_later(family_id)
+  end
+
+  def enqueue_family_auto_creation
+    return if DawarichSettings.self_hosted?
+    return unless family?
+    return if Family::Membership.exists?(user_id: id)
+
+    Families::AutoCreationJob.perform_later(id)
+  end
+
   def invalidate_plan_rate_limit_cache
     key = api_key_previously_was || api_key_was || api_key
     Rails.cache.delete("rack_attack/plan/#{key}") if key.present?
+    Rails.cache.delete("rack_attack/session_plan/#{id}")
   end
 
   def reset_archival_warnings

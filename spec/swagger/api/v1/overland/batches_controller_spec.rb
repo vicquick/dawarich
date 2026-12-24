@@ -61,9 +61,9 @@ describe 'Overland Batches API', type: :request do
                   type: :object,
                   properties: {
                     timestamp: {
-                      type: :string,
+                      oneOf: [{ type: :string }, { type: :integer }],
                       example: '2021-06-01T12:00:00Z',
-                      description: 'Timestamp in ISO 8601 format'
+                      description: 'Timestamp in ISO 8601 format or Unix seconds'
                     },
                     altitude: {
                       type: :number,
@@ -151,17 +151,37 @@ describe 'Overland Batches API', type: :request do
         }
       }
 
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '201', 'Batch of points created' do
         let(:file_path) { 'spec/fixtures/files/overland/geodata.json' }
         let(:file) { File.open(file_path) }
         let(:json) { JSON.parse(file.read) }
-        let(:params) { json }
-        let(:locations) { params['locations'] }
-        let(:api_key) { create(:user).api_key }
+        let(:locations) do
+          json.tap { |payload| payload['locations'].first['properties']['timestamp'] = 1_788_930_000 }
+        end
+        let(:Authorization) { "Bearer #{create(:user).api_key}" }
 
         run_test!
+      end
+
+      response '422', 'Invalid timestamp' do
+        schema type: :object,
+               properties: { error: { type: :string } },
+               required: %w[error]
+
+        let(:locations) do
+          { locations: [{ geometry: { type: 'Point', coordinates: [13.4, 52.5] },
+                          properties: { timestamp: 'not-a-timestamp' } }] }
+        end
+        let(:Authorization) { "Bearer #{create(:user).api_key}" }
+
+        before { allow(Sentry).to receive(:capture_exception) }
+
+        run_test! do |response|
+          expect(response.parsed_body).to eq('error' => 'Timestamp must be a date and time or Unix seconds')
+          expect(Sentry).not_to have_received(:capture_exception)
+        end
       end
 
       response '401', 'Unauthorized' do
@@ -170,7 +190,7 @@ describe 'Overland Batches API', type: :request do
         let(:json) { JSON.parse(file.read) }
         let(:params) { json }
         let(:locations) { params['locations'] }
-        let(:api_key) { nil }
+        let(:Authorization) { nil }
 
         run_test!
       end

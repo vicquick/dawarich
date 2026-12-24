@@ -1,4 +1,4 @@
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 
 // Live rain radar with a scrubbable timeline (vicquick fork).
 //
@@ -122,7 +122,7 @@ export class WeatherManager {
     const c = this.map.getCenter()
     try {
       const res = await fetch(`/api/v1/weather/frames?lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}` +
-        `&api_key=${encodeURIComponent(this.controller.apiKeyValue || "")}`)
+        ``)
       if (!res.ok) return false
       const j = await res.json()
       if (!j.frames?.length) return false
@@ -157,7 +157,7 @@ export class WeatherManager {
 
   _tileUrl(frame) {
     const base = `/api/v1/weather/tile?src=${this._meta.source}&t=${encodeURIComponent(frame.t)}` +
-      `&z={z}&x={x}&y={y}&api_key=${encodeURIComponent(this.controller.apiKeyValue || "")}`
+      `&z={z}&x={x}&y={y}`
     return this._meta.needs_cleanup ? `${CLEAN_PROTO}://${base}` : base
   }
 

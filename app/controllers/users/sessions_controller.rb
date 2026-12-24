@@ -3,9 +3,10 @@
 class Users::SessionsController < Devise::SessionsController
   include PendingImportClaimable
 
+  before_action :redirect_to_first_admin_setup, only: [:new]
   before_action :load_invitation_context, only: [:new]
-  before_action :check_email_password_login_allowed, only: [:create]
   prepend_before_action :check_otp_required, only: [:create]
+  prepend_before_action :check_email_password_login_allowed, only: [:create]
 
   def new
     super
@@ -17,7 +18,9 @@ class Users::SessionsController < Devise::SessionsController
   def create
     params[:user] ||= {}
     params[:user][:remember_me] = '1'
-    super
+    super do |user|
+      user_session['api_key_login_at'] = Time.current.to_i if user.oauth_user?
+    end
   end
 
   protected
@@ -41,16 +44,19 @@ class Users::SessionsController < Devise::SessionsController
 
     session[:otp_user_id] = user.id
     session[:otp_challenge_at] = Time.current.to_i
+    session[:otp_remember_me] = params.dig(:user, :remember_me) == '1'
     self.resource = user
-    render :otp_challenge, status: :unprocessable_entity
+    switch_locale { render :otp_challenge, status: :unprocessable_entity }
   end
 
   def check_email_password_login_allowed
     return unless DawarichSettings.oidc_enabled?
     return if ALLOW_EMAIL_PASSWORD_LOGIN
 
-    redirect_to root_path,
-                alert: I18n.t('controllers.users.sessions.email_password_login_is_disabled_please_use_oidc_to_sign')
+    switch_locale do
+      redirect_to root_path,
+                  alert: I18n.t('controllers.users.sessions.email_password_login_is_disabled_please_use_oidc_to_sign')
+    end
   end
 
   def load_invitation_context
@@ -61,6 +67,6 @@ class Users::SessionsController < Devise::SessionsController
   end
 
   def invitation_token
-    @invitation_token ||= params[:invitation_token] || session[:invitation_token]
+    @invitation_token ||= params[:invitation_token].presence || session[:invitation_token]
   end
 end

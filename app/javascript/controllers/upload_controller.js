@@ -1,8 +1,9 @@
 import { Controller } from "@hotwired/stimulus"
 import { DirectUpload } from "@rails/activestorage"
+import Flash from "controllers/flash_controller"
 import { translate } from "i18n"
+import { queueAnalyticsEvent } from "services/analytics_event"
 import { shouldZip, zipSingleFile } from "services/zip_file"
-import Flash from "./flash_controller"
 
 const MAX_FILE_SIZE = 11 * 1024 * 1024 // 11MB
 const VALID_ZIP_TYPES = ["application/zip", "application/x-zip-compressed"]
@@ -30,6 +31,8 @@ export default class extends Controller {
     userTrial: { type: Boolean, default: false },
     maxImports: { type: Number, default: 0 },
     currentImportsCount: { type: Number, default: 0 },
+    preserveOriginalFilename: { type: Boolean, default: false },
+    analytics: { type: Boolean, default: false },
   }
 
   connect() {
@@ -83,11 +86,15 @@ export default class extends Controller {
 
     const prepared = await this.prepareForUpload(filesToUpload)
 
-    this.totalBytes = prepared.reduce((sum, f) => sum + f.size, 0)
+    this.totalBytes = prepared.reduce(
+      (sum, upload) => sum + upload.file.size,
+      0,
+    )
     this.fileProgress = {}
 
     let completed = 0
-    prepared.forEach((file, index) => {
+    prepared.forEach((preparedUpload, index) => {
+      const { file } = preparedUpload
       this.fileProgress[index] = 0
       const upload = new DirectUpload(file, this.urlValue, {
         directUploadWillStoreFileWithXHR: (request) => {
@@ -109,7 +116,7 @@ export default class extends Controller {
           )
         } else {
           this.fileProgress[index] = file.size
-          this.addHiddenField(blob.signed_id)
+          this.addHiddenField(blob.signed_id, preparedUpload)
         }
         if (completed === prepared.length) this.uploadComplete()
       })
@@ -120,12 +127,20 @@ export default class extends Controller {
     const result = []
     for (const original of files) {
       if (!shouldZip(original)) {
-        result.push(original)
+        result.push({
+          file: original,
+          originalFilename: original.name,
+          clientWrapped: false,
+        })
         continue
       }
       try {
         const zipped = await zipSingleFile(original)
-        result.push(zipped)
+        result.push({
+          file: zipped,
+          originalFilename: original.name,
+          clientWrapped: true,
+        })
       } catch (err) {
         console.error(
           "Client-side zip failed, uploading raw:",
@@ -136,7 +151,11 @@ export default class extends Controller {
           "warning",
           translate("upload.compression_failed", { name: original.name }),
         )
-        result.push(original)
+        result.push({
+          file: original,
+          originalFilename: original.name,
+          clientWrapped: false,
+        })
       }
     }
     return result
@@ -151,6 +170,7 @@ export default class extends Controller {
         "error",
         translate("upload.unsupported_type", { names, accepted }),
       )
+      this.reportUploadFailed("unsupported_file_type")
       this.inputTarget.value = ""
       return false
     }
@@ -164,6 +184,7 @@ export default class extends Controller {
         "error",
         translate("upload.import_limit", { count: this.maxImportsValue }),
       )
+      this.reportUploadFailed("import_limit")
       this.inputTarget.value = ""
       return false
     }
@@ -178,6 +199,7 @@ export default class extends Controller {
           "error",
           translate("messages.please_select_a_valid_zip_file"),
         )
+        this.reportUploadFailed("invalid_zip")
         this.inputTarget.value = ""
         return false
       }
@@ -187,12 +209,21 @@ export default class extends Controller {
       const oversized = files.filter((f) => f.size > MAX_FILE_SIZE)
       if (oversized.length > 0) {
         Flash.show("error", translate("upload.file_size_limit"))
+        this.reportUploadFailed("file_too_large")
         this.inputTarget.value = ""
         return false
       }
     }
 
     return true
+  }
+
+  // import_upload_failed for a failure the server never sees; the server
+  // reports its own rejections, so an attempt is counted once.
+  reportUploadFailed(category) {
+    if (this.analyticsValue) {
+      queueAnalyticsEvent("import_upload_failed", { category })
+    }
   }
 
   createProgressBar() {
@@ -219,6 +250,7 @@ export default class extends Controller {
 
     if (count === 0) {
       Flash.show("error", translate("upload.none_uploaded"))
+      this.reportUploadFailed("upload_failed")
     } else {
       Flash.show("notice", translate("upload.complete", { count }))
       this.markProgressComplete()
@@ -248,11 +280,17 @@ export default class extends Controller {
     if (pct) pct.textContent = `${percent.toFixed(1)}%`
   }
 
-  addHiddenField(signedId) {
+  addHiddenField(signedId, preparedUpload) {
     const field = document.createElement("input")
     field.type = "hidden"
     field.name = this.fieldNameValue
-    field.value = signedId
+    field.value = this.preserveOriginalFilenameValue
+      ? JSON.stringify({
+          signed_id: signedId,
+          original_filename: preparedUpload.originalFilename,
+          client_wrapped: preparedUpload.clientWrapped,
+        })
+      : signedId
     this.element.appendChild(field)
   }
 

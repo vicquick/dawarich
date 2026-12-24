@@ -60,12 +60,12 @@ RSpec.describe Points::Create do
       end
 
       it 'upserts the processed data' do
-        expect(Point).to receive(:archival_safe_upsert_all)
-          .with(
-            processed_data,
-            returning: Arel.sql(Point::UPSERT_RETURNING_COLUMNS)
-          )
-          .and_return(upsert_result)
+        expect(Point).to receive(:archival_safe_upsert_all) do |rows, options|
+          expect(rows.map { |row| row.slice(:lonlat, :timestamp, :user_id) })
+            .to eq(processed_data.map { |row| row.slice(:lonlat, :timestamp, :user_id) })
+          expect(options[:returning]).to eq(Arel.sql(Point::UPSERT_RETURNING_COLUMNS))
+          upsert_result
+        end
 
         described_class.new(user, point_params).call
       end
@@ -306,27 +306,19 @@ RSpec.describe Points::Create do
     end
 
     context 'with real data insertion' do
-      let(:actual_processed_data) do
-        [
-          {
-            lonlat: 'POINT(-0.1278 51.5074)',
-            timestamp: timestamp,
-            user_id: user.id,
-            created_at: Time.current,
-            updated_at: Time.current
-          },
-          {
-            lonlat: 'POINT(-74.006 40.7128)',
-            timestamp: timestamp + 1.hour,
-            user_id: user.id,
-            created_at: Time.current,
-            updated_at: Time.current
-          }
-        ]
-      end
-
-      before do
-        allow_any_instance_of(Points::Params).to receive(:call).and_return(actual_processed_data)
+      let(:point_params) do
+        {
+          locations: [
+            {
+              geometry: { coordinates: [-0.1278, 51.5074] },
+              properties: { timestamp: timestamp.iso8601 }
+            },
+            {
+              geometry: { coordinates: [-74.006, 40.7128] },
+              properties: { timestamp: (timestamp + 1.hour).iso8601 }
+            }
+          ]
+        }
       end
 
       it 'creates points in the database' do
@@ -356,19 +348,26 @@ RSpec.describe Points::Create do
       end
 
       it 'enqueues VisitSuggestingJob when reverse geocoding is enabled (regression for #1749)' do
-        allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(true)
+        configure_instance_geocoding
 
         expect do
           described_class.new(user, point_params).call
         end.to have_enqueued_job(VisitSuggestingJob).with(hash_including(user_id: user.id))
       end
 
-      it 'does not enqueue VisitSuggestingJob when reverse geocoding is disabled' do
-        allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(false)
+      it 'enqueues VisitSuggestingJob when reverse geocoding is disabled and visit suggestions are enabled' do
+        user.update!(settings: user.settings.merge('visits_suggestions_enabled' => 'true'))
+        expect(Geocoding::Config.for(user).enabled?).to be(false)
 
-        expect do
-          described_class.new(user, point_params).call
-        end.not_to have_enqueued_job(VisitSuggestingJob)
+        expect { described_class.new(user, point_params).call }.to have_enqueued_job(VisitSuggestingJob)
+          .with(hash_including(user_id: user.id))
+      end
+
+      it 'does not enqueue VisitSuggestingJob when the user has opted out of visit suggestions' do
+        configure_instance_geocoding
+        user.update!(settings: user.settings.merge('visits_suggestions_enabled' => 'false'))
+
+        expect { described_class.new(user, point_params).call }.not_to have_enqueued_job(VisitSuggestingJob)
       end
 
       it 'does not increment points_count for duplicate upserts' do
@@ -436,12 +435,11 @@ RSpec.describe Points::Create do
       before do
         allow(Points::Params).to receive(:new).with(geojson_data, user.id).and_return(params_service)
         allow(params_service).to receive(:call).and_return(all_processed_data)
-        allow(Point).to receive(:archival_safe_upsert_all)
-          .with(
-            all_processed_data,
-            returning: Arel.sql(Point::UPSERT_RETURNING_COLUMNS)
-          )
-          .and_return(expected_results)
+        allow(Point).to receive(:archival_safe_upsert_all) do |rows, options|
+          expect(rows.map { |row| row[:lonlat] }).to eq(all_processed_data.map { |row| row[:lonlat] })
+          expect(options[:returning]).to eq(Arel.sql(Point::UPSERT_RETURNING_COLUMNS))
+          expected_results
+        end
       end
 
       it 'correctly processes real GeoJSON example data' do

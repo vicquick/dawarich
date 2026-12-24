@@ -31,7 +31,7 @@ RSpec.describe Places::NameFetcher do
     end
 
     before do
-      allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(true)
+      configure_instance_geocoding
       allow(Geocoder).to receive(:search).and_return([geocoder_result])
     end
 
@@ -68,6 +68,39 @@ RSpec.describe Places::NameFetcher do
         service.call
       end
 
+      context 'when a device-named place gets a real address' do
+        let(:place) do
+          create(
+            :place,
+            name: 'Visited place',
+            city: nil,
+            country: nil,
+            geodata: {},
+            lonlat: 'POINT(10.0 10.0)'
+          )
+        end
+
+        it 'renames the place' do
+          expect { service.call }.to change { place.reload.name }.from('Visited place').to('Central Park, New York')
+        end
+
+        it 'propagates the new name to the visit location label' do
+          visit = create(:visit, place: place, user: place.user, name: nil, location_label: 'Visited place')
+
+          service.call
+
+          expect(visit.reload).to have_attributes(name: nil, location_label: 'Central Park, New York')
+        end
+
+        it 'leaves the custom Visit name alone while refreshing its location label' do
+          visit = create(:visit, place: place, user: place.user, name: 'Dentist', location_label: 'Visited place')
+
+          service.call
+
+          expect(visit.reload).to have_attributes(name: 'Dentist', location_label: 'Central Park, New York')
+        end
+      end
+
       context 'when the name is locked by the user' do
         let(:place) do
           create(
@@ -89,12 +122,20 @@ RSpec.describe Places::NameFetcher do
           expect { service.call }.to change(place, :city).from(nil).to('New York')
         end
 
-        it 'propagates the locked name to visits still using the default name' do
+        it 'propagates the locked name to visits still using the default location label' do
+          visit = create(:visit, place: place, user: place.user, name: nil, location_label: Place::DEFAULT_NAME)
+
+          service.call
+
+          expect(visit.reload).to have_attributes(name: nil, location_label: "Mum's house")
+        end
+
+        it 'clears a default Visit name so the visit shows the locked name' do
           visit = create(:visit, place: place, user: place.user, name: Place::DEFAULT_NAME)
 
           service.call
 
-          expect(visit.reload.name).to eq("Mum's house")
+          expect(visit.reload).to have_attributes(name: nil, display_name: "Mum's house")
         end
       end
 
@@ -122,10 +163,10 @@ RSpec.describe Places::NameFetcher do
 
       context 'when place has visits with default name' do
         let!(:visit_with_default_name) do
-          create(:visit, name: Place::DEFAULT_NAME)
+          create(:visit, name: nil, location_label: Place::DEFAULT_NAME)
         end
         let!(:visit_with_custom_name) do
-          create(:visit, name: 'Custom Visit Name')
+          create(:visit, name: 'Custom Visit Name', location_label: Place::DEFAULT_NAME)
         end
 
         before do
@@ -133,15 +174,16 @@ RSpec.describe Places::NameFetcher do
           place.visits << visit_with_custom_name
         end
 
-        it 'updates visits with default name to the new place name' do
+        it 'updates the default location label to the new Place name' do
           expect { service.call }.to \
-            change { visit_with_default_name.reload.name }
+            change { visit_with_default_name.reload.location_label }
             .from(Place::DEFAULT_NAME)
             .to('Central Park, New York')
         end
 
-        it 'does not update visits with custom names' do
+        it 'does not update custom Visit names' do
           expect { service.call }.not_to(change { visit_with_custom_name.reload.name })
+          expect(visit_with_custom_name.reload.location_label).to eq('Central Park, New York')
         end
       end
 
@@ -196,6 +238,44 @@ RSpec.describe Places::NameFetcher do
       it 'reports the application exception' do
         expect(service.call).to be_nil
         expect(ExceptionReporter).to have_received(:call).with(error)
+      end
+    end
+
+    context 'when an earlier over-limit refusal is still cooling down' do
+      before do
+        allow(ExceptionReporter).to receive(:call)
+        Geocoding::Cooldown.start(Geocoding::Config.resolved_config)
+      end
+
+      it 'keeps the place as it is without asking the provider or reporting the skip' do
+        expect(service.call).to be_nil
+
+        expect(Geocoder).not_to have_received(:search)
+        expect(ExceptionReporter).not_to have_received(:call)
+        expect(place.reload.name).to eq(Place::DEFAULT_NAME)
+      end
+
+      it 'asks for the name again when the cooldown ends' do
+        expect { service.call }.to have_enqueued_job(Places::NameFetchingJob)
+          .with(place.id)
+          .at(a_value_within(5.seconds).of(Geocoding::Cooldown::BASE_DURATION.from_now))
+      end
+
+      it 'keeps a single retry per place however often the name is asked for' do
+        expect { 3.times { described_class.new(place).call } }
+          .to have_enqueued_job(Places::NameFetchingJob).with(place.id).once
+      end
+    end
+
+    context 'when the provider refuses the lookup as over its limit' do
+      before do
+        allow(ExceptionReporter).to receive(:call)
+        allow(Geocoder).to receive(:search).and_raise(Geocoder::OverQueryLimitError)
+      end
+
+      it 'asks for the name again when the cooldown ends and still reports the refusal' do
+        expect { service.call }.to have_enqueued_job(Places::NameFetchingJob).with(place.id)
+        expect(ExceptionReporter).to have_received(:call)
       end
     end
 
@@ -276,64 +356,6 @@ RSpec.describe Places::NameFetcher do
         expect(place.city).to be_nil
         expect(place.country).to be_nil
       end
-    end
-  end
-
-  describe '.lookup_attrs' do
-    let(:lat) { 52.5126 }
-    let(:lon) { 13.4012 }
-
-    let(:photon_result) do
-      double(
-        'photon_result',
-        data: {
-          'properties' => {
-            'name' => 'Café Bravo', 'city' => 'Berlin', 'country' => 'Germany',
-            'osm_key' => 'amenity', 'osm_value' => 'cafe', 'type' => 'house'
-          },
-          'geometry' => { 'coordinates' => [lon, lat] }
-        }
-      )
-    end
-
-    before do
-      allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(true)
-    end
-
-    it 'returns name/city/country/geodata hash when Photon resolves' do
-      allow(Geocoder).to receive(:search).and_return([photon_result])
-
-      attrs = described_class.lookup_attrs(lat, lon)
-
-      expect(attrs).to include(name: be_present, city: 'Berlin', country: 'Germany')
-      expect(attrs[:geodata]).to eq(photon_result.data)
-    end
-
-    it 'returns nil when reverse geocoding is disabled' do
-      allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(false)
-
-      expect(described_class.lookup_attrs(lat, lon)).to be_nil
-    end
-
-    it 'returns nil when Photon returns no results' do
-      allow(Geocoder).to receive(:search).and_return([])
-
-      expect(described_class.lookup_attrs(lat, lon)).to be_nil
-    end
-
-    it 'returns nil when properties are blank' do
-      empty = double('photon_result', data: { 'properties' => {} })
-      allow(Geocoder).to receive(:search).and_return([empty])
-
-      expect(described_class.lookup_attrs(lat, lon)).to be_nil
-    end
-
-    it 'rescues StandardError and returns nil' do
-      allow(Geocoder).to receive(:search).and_raise(StandardError, 'photon down')
-      allow(ExceptionReporter).to receive(:call)
-
-      expect(described_class.lookup_attrs(lat, lon)).to be_nil
-      expect(ExceptionReporter).to have_received(:call)
     end
   end
 end

@@ -11,13 +11,18 @@ class Imports::Create
   end
 
   def call
-    import.update!(status: :processing, raw_points: 0, doubles: 0)
-    broadcast_status_update
-
     temp_file_path = Imports::SecureFileDownloader.new(import.file).download_to_temp_file
     inner_file_path = nil
 
     dispatch = Archive::Unzipper.inspect_archive(temp_file_path)
+
+    if dispatch.kind == :user_data_archive
+      route_user_data_archive
+      return
+    end
+
+    import.update!(status: :processing, raw_points: 0, doubles: 0)
+    broadcast_status_update
 
     case dispatch.kind
     when :multi_entry
@@ -45,21 +50,58 @@ class Imports::Create
     File.unlink(inner_file_path) if inner_file_path && File.exist?(inner_file_path)
 
     if !import.destroyed? && import.processing?
-      import.update!(status: :completed)
+      if csv_batch_failure?
+        import.update!(status: :failed, error_message: Import::CSV_BATCH_ERROR)
+      else
+        import.update!(status: :completed)
+      end
       broadcast_status_update
+    end
+
+    Analytics::ImportOutcome.new(import).call unless import.destroyed? || import.user_data_archive?
+  end
+
+  # Google phone extraction gets first claim on activity points. Only start
+  # ordinary generation once extraction has finished, including on failure.
+  def schedule_track_generation
+    run_post_import_step('schedule_track_generation') do
+      summary = import_points_summary(import)
+      next if summary.nil? || summary[:count] < 2
+
+      Tracks::ParallelGeneratorJob.perform_later(
+        user.id, start_at: summary[:start_at], end_at: summary[:end_at], mode: :bulk, untracked_only: true
+      )
     end
   end
 
   private
 
+  def csv_batch_failure?
+    import.csv? && import.raw_data.is_a?(Hash) && import.raw_data['failed_batches'].to_i.positive?
+  end
+
+  def route_user_data_archive
+    import.update!(source: :user_data_archive)
+    import.process_user_data_archive!
+  end
+
   def post_import_processing
     run_post_import_step('points_count') { User.where(id: user.id).update_all(points_count: user.points.count) }
     run_post_import_step('filter_anomalies') { filter_anomalies(user, import) }
+    run_post_import_step('fill_missing_velocities') { fill_missing_velocities }
     run_post_import_step('schedule_stats') { schedule_stats_creating(user.id) }
     run_post_import_step('schedule_visit_suggesting') { schedule_visit_suggesting(user.id, import) }
-    run_post_import_step('schedule_track_generation') { schedule_track_generation(user.id, import) }
+    run_post_import_step('schedule_trip_detection') { Trips::DetectJob.schedule(user.id) }
     run_post_import_step('update_points_count') { update_import_points_count(import) }
-    run_post_import_step('notify_if_all_skipped') { notify_if_all_skipped(import) }
+    run_post_import_step('notify_if_all_skipped') { notify_if_all_skipped(import) unless csv_batch_failure? }
+
+    # Persist the handoff with the completion update, before the after-commit
+    # callback queues extraction. Manual re-extractions do not set this flag.
+    if import.google_phone_takeout? && import.additional_data_extraction_not_attempted?
+      import.additional_data_extraction['generate_tracks'] = true
+    else
+      schedule_track_generation
+    end
   end
 
   def run_post_import_step(step)
@@ -80,7 +122,8 @@ class Imports::Create
         kind: :warning,
         title: I18n.t('services.imports.create.import_post_processing_incomplete'),
         content: I18n.t('services.imports.create.your_import_name_finished_and_all_points_were_saved_but',
-                        name: import.name, step: step.tr('_', ' '))
+                        name: import.name, step: step.tr('_', ' ')),
+        action_path: Notifications.paths.imports_path
       ).call
     end
   rescue StandardError => e
@@ -101,6 +144,7 @@ class Imports::Create
     when 'google_phone_takeout'         then GoogleMaps::PhoneTakeoutImporter
     when 'google_records'               then GoogleMaps::RecordsStorageImporter
     when 'google_photos'                then GooglePhotos::Importer
+    when 'mobile_photo_library'         then MobilePhotoLibrary::Importer
     when 'owntracks'                    then OwnTracks::Importer
     when 'gpx'                          then Gpx::TrackImporter
     when 'kml'                          then Kml::Importer
@@ -110,6 +154,7 @@ class Imports::Create
     when 'tcx'                          then Tcx::Importer
     when 'fit'                          then Fit::Importer
     when 'polarsteps'                   then Polarsteps::Importer
+    when 'swarm'                        then Swarm::Importer
     when 'zip'
       raise ArgumentError, I18n.t('services.imports.create.zip_unclassified')
     else
@@ -117,8 +162,10 @@ class Imports::Create
     end
   end
 
+  # Progress broadcasts are throttled, so the last batches may not have been
+  # reported: write the real count before the import is marked completed.
   def update_import_points_count(import)
-    Import::UpdatePointsCountJob.perform_later(import.id)
+    import.refresh_points_count!
   end
 
   def notify_if_all_skipped(import)
@@ -127,28 +174,47 @@ class Imports::Create
 
     if import.doubles.to_i.positive?
       I18n.with_locale(import.user.locale) do
-        Notification.create!(
-          user_id: import.user_id,
+        Notifications::Create.new(
+          user: import.user,
+          kind: :info,
           title: I18n.t('services.imports.create.import_completed_with_no_new_points'),
           content: I18n.t('services.imports.create.your_file_name_contained_raw_points_points_all_of_which',
                           name: import.name, raw_points: import.raw_points),
-          kind: :info
-        )
+          action_path: Notifications.paths.imports_path
+        ).call
       end
     else
       I18n.with_locale(import.user.locale) do
-        Notification.create!(
-          user_id: import.user_id,
+        Notifications::Create.new(
+          user: import.user,
+          kind: :warning,
           title: I18n.t('services.imports.create.import_completed_with_no_points'),
           content: zero_points_content(import),
-          kind: :warning
-        )
+          action_path: Notifications.paths.imports_path
+        ).call
       end
     end
   end
 
   def zero_points_content(import)
-    if import.gpx? || import.kml?
+    trackless_gpx_content(import) || generic_zero_points_content(import)
+  end
+
+  def trackless_gpx_content(import)
+    data = import.raw_data || {}
+    return if data['trackpoints_seen'].to_i.positive?
+
+    if data['waypoints_seen'].to_i.positive?
+      I18n.t('services.imports.create.zero_points_waypoints_only',
+             name: import.name, count: data['waypoints_seen'].to_i)
+    elsif data['route_points_seen'].to_i.positive?
+      I18n.t('services.imports.create.zero_points_route_only',
+             name: import.name, count: data['route_points_seen'].to_i)
+    end
+  end
+
+  def generic_zero_points_content(import)
+    if import.gpx? || import.kml? || import.geojson?
       I18n.t('services.imports.create.zero_points_with_timestamps', name: import.name)
     else
       I18n.t('services.imports.create.zero_points', name: import.name)
@@ -163,10 +229,28 @@ class Imports::Create
     Points::AnomalyFilter.new(user.id, min_ts, max_ts).call
   end
 
+  # Before stats: without a speed every fix counts as time on the ground.
+  # After the anomaly filter, so flagged position jumps cannot fake a flight.
+  def fill_missing_velocities
+    return unless Points::VelocityFiller::TRACK_SOURCES.include?(import.source)
+
+    return unless import.points.where(velocity: nil).exists?
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    filled = Points::VelocityFiller.new(import.id).call
+    elapsed = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
+    Rails.logger.info(
+      "[Imports::Create] import_id=#{import.id} flight_speeds_derived=#{filled.updated} seconds=#{elapsed}"
+    )
+    Points::TileEpoch.bump_range(user.id, filled.first_timestamp, filled.last_timestamp) if filled.updated.positive?
+  end
+
   def schedule_stats_creating(user_id)
     import.years_and_months_tracked.each do |year, month|
       Stats::CalculatingJob.perform_later(user_id, year, month)
     end
+
+    Achievements::CheckJob.schedule(user_id) { import.points.minimum(:timestamp) }
   end
 
   def schedule_visit_suggesting(user_id, import)
@@ -176,19 +260,6 @@ class Imports::Create
     return if summary.nil?
 
     VisitSuggestingJob.perform_later(user_id:, start_at: summary[:start_at], end_at: summary[:end_at])
-  end
-
-  def schedule_track_generation(user_id, import)
-    summary = import_points_summary(import)
-    return if summary.nil? || summary[:count] < 2
-
-    Tracks::ParallelGeneratorJob.perform_later(
-      user_id,
-      start_at: summary[:start_at],
-      end_at: summary[:end_at],
-      mode: :bulk,
-      untracked_only: true
-    )
   end
 
   def import_points_summary(import)
@@ -213,7 +284,8 @@ class Imports::Create
         user:,
         kind: :error,
         title: I18n.t('services.imports.create.import_failed'),
-        content: import_failed_message(import, error)
+        content: import_failed_message(import, error),
+        action_path: Notifications.paths.imports_path
       ).call
     end
   end
@@ -224,16 +296,10 @@ class Imports::Create
     detector.detect_source!
   end
 
-  def import_failed_message(import, error)
-    if DawarichSettings.self_hosted?
-      I18n.t(
-        'services.imports.create.import_failed_self_hosted',
-        name: import.name,
-        message: error.message,
-        backtrace: error.backtrace.join("\n")
-      )
-    else
-      I18n.t('services.imports.create.import_failed_cloud', name: import.name)
-    end
+  def import_failed_message(import, _error)
+    helpers = ActionController::Base.helpers
+    link = helpers.link_to(I18n.t('ux_p2.import.open'), Rails.application.routes.url_helpers.import_path(import))
+    I18n.t('ux_p2.import.notification_html', name: ERB::Util.html_escape(import.name),
+           reason: ERB::Util.html_escape(import.failure_summary), link: link)
   end
 end

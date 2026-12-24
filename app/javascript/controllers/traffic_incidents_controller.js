@@ -1,12 +1,11 @@
 import { Controller } from "@hotwired/stimulus"
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 
 // Live German road-incidents layer (vicquick fork) — NAPSPAN events (closures,
 // roadworks, restrictions). Toggle on → fetch incidents for the viewport and
 // refresh as the map moves. Self-contained; never blocks the core map.
 export default class extends Controller {
   static targets = ["btn"]
-  static values = { apiKey: String }
 
   connect() {
     this.on = false
@@ -53,7 +52,7 @@ export default class extends Controller {
     const b = this.map.getBounds()
     const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => n.toFixed(4)).join(",")
     try {
-      const r = await fetch(`/api/v1/traffic/incidents?bbox=${bbox}&api_key=${encodeURIComponent(this.apiKeyValue)}`)
+      const r = await fetch(`/api/v1/traffic/incidents?bbox=${bbox}`)
       if (!r.ok) return
       this.render(await r.json())
     } catch (e) { /* best-effort */ }

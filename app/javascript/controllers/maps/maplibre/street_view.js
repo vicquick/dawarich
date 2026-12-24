@@ -7,7 +7,7 @@
 //   • tap a blue street → fullscreen photo viewer (flat dashcam frames),
 //   • ‹ › walk the capture sequence, like Google.
 // The API is CORS-open (*) and images come off a CDN, so it's pure client-side.
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 
 const API1 = "https://api.kartaview.org/1.0"
 const API2 = "https://api.kartaview.org/2.0"

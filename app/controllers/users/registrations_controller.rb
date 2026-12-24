@@ -4,15 +4,18 @@ class Users::RegistrationsController < Devise::RegistrationsController
   include UtmTrackable
   include PendingImportClaimable
   include AccountDeletionConfirmable
+  include SignupLocalePersistable
 
-  prepend_before_action :handle_logged_in_with_ticket, only: :new
+  before_action :redirect_to_first_admin_setup, only: %i[new create]
   before_action :set_invitation, only: %i[new create]
   before_action :check_registration_allowed, only: %i[new create]
   before_action :store_utm_params, only: %i[new], unless: -> { DawarichSettings.self_hosted? }
   before_action :store_gads_linker, only: %i[new], unless: -> { DawarichSettings.self_hosted? }
 
   def new
-    session[:pending_import_ticket] = params[:import_ticket] if params[:import_ticket].present?
+    # Only seed the ticket for an anonymous signup flow. A logged-in user's GET
+    # must never stash (or claim) a ticket — that was the cross-site-GET claim.
+    session[:pending_import_ticket] = params[:import_ticket] if params[:import_ticket].present? && !user_signed_in?
 
     build_resource({})
 
@@ -36,7 +39,7 @@ class Users::RegistrationsController < Devise::RegistrationsController
       # the reverse-trial redirect below never consults the sign-up path, and
       # the ticket must not outlive the signup that owns it. It runs after
       # each flash decision so the "Importing..." notice isn't overwritten.
-      if @signup_variant == 'reverse_trial'
+      if @signup_variant == 'reverse_trial' && !@invitation_accepted
         resource.update!(status: :pending_payment)
         claim_pending_import_for(resource)
         redirect_to manager_checkout_url(resource), allow_other_host: true
@@ -105,14 +108,18 @@ class Users::RegistrationsController < Devise::RegistrationsController
     resource.skip_auto_trial = true if @signup_variant == 'reverse_trial'
   end
 
+  # An account created through a provider has a random password nobody knows, so
+  # it may edit its profile without one; email and password changes still need it.
   def update_resource(resource, params)
-    return super unless resource.oauth_user?
+    return super if !resource.oauth_user? || credential_change?(resource, params)
 
-    if params[:password].present?
-      resource.update(params.except(:current_password))
-    else
-      resource.update_without_password(params)
-    end
+    resource.update_without_password(params.except(:current_password))
+  end
+
+  def credential_change?(resource, params)
+    params[:password].present? ||
+      # Normalise like Devise (strip + downcase); casecmp? folds "ß" to "ss" and would miss a real change.
+      (params.key?(:email) && params[:email].to_s.strip.downcase != resource.email)
   end
 
   def after_sign_up_path_for(resource)
@@ -129,31 +136,11 @@ class Users::RegistrationsController < Devise::RegistrationsController
 
   private
 
-  def handle_logged_in_with_ticket
-    return unless user_signed_in? && params[:import_ticket].present?
-
-    session[:pending_import_ticket] = params[:import_ticket]
-    claim_pending_import_for(current_user)
-
-    redirect_to imports_path
-  end
-
   def post_signup_setup(resource)
     assign_utm_params(resource)
     attribute_partnero_signup(resource)
     store_signup_intent(resource)
     accept_invitation_for_user(resource) if @invitation
-  end
-
-  # Only a language the reader actually picked is worth pinning to the account.
-  # Recording the default here would answer `suggested_locale`'s "has the reader
-  # chosen?" question for every new account, so someone signing up from a French
-  # browser would never be offered French again.
-  def persist_signup_locale(resource)
-    return if supported_locale(params[:locale]).nil? && session[:locale].blank?
-
-    resource.settings = (resource.settings || {}).merge('locale' => I18n.locale.to_s)
-    resource.save!
   end
 
   def manager_checkout_url(user)
@@ -178,24 +165,9 @@ class Users::RegistrationsController < Devise::RegistrationsController
   end
 
   def check_registration_allowed
-    return unless self_hosted_mode?
+    return if registration_policy.allowed?
 
-    # When OIDC is enabled and email/password registration is disabled,
-    # block all email/password registration including family invitations
-    if oidc_only_mode?
-      alert = I18n.t('controllers.users.registrations.email_password_registration_is_disabled_please_use_oidc_to_sign')
-      redirect_to root_path,
-                  alert: alert
-      return
-    end
-
-    return if valid_invitation_token?
-    return if email_password_registration_allowed?
-
-    alert = I18n.t(
-      'controllers.users.registrations.registration_is_not_available_please_contact_your_administrator_for_acce'
-    )
-    redirect_to root_path, alert: alert
+    redirect_to root_path, alert: I18n.t(registration_policy.denial_message_key)
   end
 
   def set_invitation
@@ -204,29 +176,37 @@ class Users::RegistrationsController < Devise::RegistrationsController
     @invitation = Family::Invitation.find_by(token: invitation_token)
   end
 
-  def self_hosted_mode?
-    DawarichSettings.self_hosted?
-  end
-
-  def valid_invitation_token?
-    @invitation&.can_be_accepted?
+  def registration_policy
+    @registration_policy ||= Auth::EmailPasswordRegistrationPolicy.new(
+      invitation: @invitation,
+      email: user_param(:email) || @invitation&.email
+    )
   end
 
   def invitation_token
-    @invitation_token ||= params[:invitation_token] ||
-                          params.dig(:user, :invitation_token) ||
+    @invitation_token ||= params[:invitation_token].presence ||
+                          user_param(:invitation_token).presence ||
                           session[:invitation_token]
+  end
+
+  def user_param(key)
+    user_params = params[:user]
+    user_params[key] if user_params.is_a?(ActionController::Parameters)
   end
 
   def accept_invitation_for_user(user)
     return unless @invitation&.can_be_accepted?
 
+    # The sign-up flash set afterwards replaces the family one below, so the
+    # notification is the confirmation the new member actually sees.
     service = Families::AcceptInvitation.new(
       invitation: @invitation,
-      user: user
+      user: user,
+      welcome_notification: true
     )
 
     if service.call
+      @invitation_accepted = true
       flash[:notice] =
         I18n.t('controllers.users.registrations.welcome_to_name_you_re_now_part_of_the_family',
                name: @invitation.family.name)
@@ -248,19 +228,11 @@ class Users::RegistrationsController < Devise::RegistrationsController
   def store_signup_intent(user)
     return if DawarichSettings.self_hosted?
 
-    intent = params.dig(:user, :signup_intent)
+    intent = user_param(:signup_intent)
     return unless intent.in?(%w[cloud self_hosted_demo])
 
     user.update_columns(
       settings: user.settings.merge('signup_intent' => intent)
     )
-  end
-
-  def email_password_registration_allowed?
-    DawarichSettings.registration_enabled?
-  end
-
-  def oidc_only_mode?
-    DawarichSettings.oidc_enabled? && !email_password_registration_allowed?
   end
 end

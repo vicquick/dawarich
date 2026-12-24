@@ -25,6 +25,58 @@ module TripsHelper
     end
   end
 
+  # The poster stats block, from the trip's stored distance (nil until the
+  # calculation job has run): "27.4 km". Dates already sit in the subtitle.
+  def trip_poster_stats(trip, unit)
+    return unless trip.distance.to_f.positive?
+
+    value = trip.distance_in_unit(unit)
+    precision = value < 100 ? 1 : 0
+    return if value.round(precision).zero?
+
+    distance = number_with_precision(
+      value, precision: precision, strip_insignificant_zeros: true,
+             delimiter: t('number.format.delimiter'), separator: t('number.format.separator')
+    )
+    t('helpers.stats.distance', value: distance, unit: unit)
+  end
+
+  def trip_preview_bounds(trip)
+    return trip.route_bounds unless trip.route_present? && current_privacy_zone_masker&.any?
+
+    current_privacy_zone_masker.clipped_bounds(Trip.where(id: trip.id), 'trips.path') || []
+  end
+
+  def trip_routes_tile_template(trip)
+    query = "v=#{trip.updated_at.to_i}&u=#{current_user.client_cache_scope}"
+    template = "/api/v1/tiles/trips/#{trip.id}/{z}/{x}/{y}.mvt?#{query}"
+    privacy_zones_fingerprint ? "#{template}&pz=#{privacy_zones_fingerprint}" : template
+  end
+
+  def trek_trip_url(trip)
+    source = trip.trip_source
+    return if source.blank? || trip.source_identifier.blank?
+
+    "#{source.base_url.chomp('/')}/trips/#{ERB::Util.url_encode(trip.source_identifier)}"
+  end
+
+  def planned_stop_details(stop)
+    time = [stop.starts_at, stop.ends_at].compact_blank.join('–').presence
+    mode = planned_transport_mode(stop.transport_mode)
+    duration = t('trips.source_itinerary.duration_minutes', count: stop.duration_minutes) if stop.duration_minutes
+    [time, mode, stop.category.presence, duration].compact
+  end
+
+  def planned_transport_mode(mode)
+    return if mode.blank?
+
+    t("transportation_modes.#{mode}", default: mode.humanize)
+  end
+
+  def planned_reservation_status(status)
+    t("trips.source_itinerary.reservation_statuses.#{status}", default: status.to_s.humanize)
+  end
+
   def trip_duration(trip)
     start_time = trip.started_at.to_time
     end_time = trip.ended_at.to_time
@@ -57,5 +109,14 @@ module TripsHelper
     parts << I18n.t('helpers.trips.duration.hours', count: hours) if hours.positive?
     parts = [I18n.t('helpers.trips.duration.hours', count: 0)] if parts.empty?
     parts.join(', ')
+  end
+
+  def planned_note_time(value)
+    match = value.to_s.match(/\A(\d{1,2}):(\d{2})(?::\d{2})?\z/)
+    return value unless match
+
+    I18n.l(Time.utc(2000, 1, 1, match[1].to_i, match[2].to_i), format: :hour_minute)
+  rescue ArgumentError
+    value
   end
 end

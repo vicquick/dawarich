@@ -20,6 +20,7 @@ SHARDS="${LOCAL_CI_SHARDS:-3}"
 CPUS="${LOCAL_CI_CPUS:-2}"
 LOCK="${LOCAL_CI_LOCK:-/run/lock/dawarich-ci.lock}"
 BIOME=2.3.11
+NODE=node:22.24.0-bookworm-slim
 NET=dwci
 APP=dwci-app
 GEMS=dwci-gems
@@ -47,7 +48,7 @@ room() {
 }
 
 cleanup() {
-  docker rm -f "$APP" dwci-pg dwci-redis >/dev/null 2>&1
+  docker rm -f "$APP" dwci-pg dwci-redis dwci-node >/dev/null 2>&1
   docker network rm "$NET" >/dev/null 2>&1
 }
 
@@ -69,7 +70,11 @@ start_containers() { # source dir
     -v "$1":/src:ro -v "$GEMS":/usr/local/bundle -e RAILS_ENV=test \
     -e DATABASE_HOST=dwci-pg -e DATABASE_PORT=5432 \
     -e DATABASE_USERNAME=postgres -e DATABASE_PASSWORD=postgres \
-    ruby:3.4.12 sleep infinity >/dev/null || return 1
+    ruby:4.0.10 sleep infinity >/dev/null || return 1
+  # Node as the image build takes it: Debian's own package is too old.
+  docker create --name dwci-node "$NODE" >/dev/null &&
+    docker cp dwci-node:/usr/local/bin/node - | docker cp - "$APP":/usr/local/bin/ &&
+    docker cp dwci-node:/usr/local/lib/node_modules - | docker cp - "$APP":/usr/local/lib/ || return 1
 }
 
 in_app() { docker exec "$APP" bash -c "$1"; }
@@ -78,17 +83,20 @@ prepare() {
   in_app 'set -e
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      libpq-dev libvips libgeos-dev shared-mime-info cmake build-essential git nodejs >/dev/null
+      libpq-dev libvips libgeos-dev shared-mime-info cmake build-essential git \
+      librsvg2-bin fonts-dejavu-core fonts-noto-cjk >/dev/null
+    ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
     git config --global --add safe.directory "*"
-    gem list -i bundler -v 2.5.21 >/dev/null || gem install bundler -v 2.5.21 --no-document
-    cp -a /src /app; cd /app; bundle install --jobs 4 --quiet'
+    gem list -i bundler -v 4.0.20 >/dev/null || gem install bundler -v 4.0.20 --no-document
+    cp -a /src /app; cd /app; bundle install --jobs 4 --quiet
+    npm ci --no-audit --no-fund --silent'
 }
 
 changed() { # regex — files added or modified against master
   git -C "$SRC" diff --name-only --diff-filter=AM "$BASE"...HEAD | grep -E "$1"
 }
 
-job_javascript() { in_app 'cd /app && node --test spec/javascript/*_test.mjs'; }
+job_javascript() { in_app 'cd /app && npm test'; }
 
 job_biome() {
   local files

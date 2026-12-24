@@ -165,8 +165,9 @@ namespace :demo do
       puts "\n   Lite User: #{lite_user.email}"
       puts "   Lite Points: #{Point.where(user_id: lite_user.id).count}"
       lite_points = Point.where(user_id: lite_user.id)
-      puts "   Lite Recent Points: #{lite_points.where('timestamp >= ?', 12.months.ago.to_i).count}"
-      puts "   Lite Old Points: #{lite_points.where('timestamp < ?', 12.months.ago.to_i).count}"
+      window_start = DawarichSettings.lite_data_window_start.to_i
+      puts "   Lite Recent Points: #{lite_points.where('timestamp >= ?', window_start).count}"
+      puts "   Lite Old Points: #{lite_points.where('timestamp < ?', window_start).count}"
       puts "   Lite Visits: #{lite_user.visits.count}"
       puts "   Lite Areas: #{lite_user.areas.count}"
     end
@@ -212,12 +213,12 @@ namespace :demo do
       rounded_lat = point.lat.round(5)
       rounded_lon = point.lon.round(5)
 
-      # Deliberately ownerless (no user_id): ownerless places are invisible to
-      # the user-scoped places API and immutable through app flows, so multiple
-      # e2e worker users can safely share these rows (visits reference them
-      # read-only). Scoping them per-user would surface ~100 extra "manual"
-      # places on the Places layer.
+      # Scoped to the seeding user: places.user_id is NOT NULL, so the previous
+      # ownerless rows shared across e2e worker seeds are no longer possible.
+      # Each seeded user now carries its own copy of these places, which does
+      # surface them on that user's Places layer.
       place = Place.find_or_initialize_by(
+        user: user,
         latitude: rounded_lat,
         longitude: rounded_lon
       )
@@ -240,7 +241,9 @@ namespace :demo do
       )
 
       # Associate the point with the visit
-      point.update!(visit: visit)
+      # An earlier visit can update this point while it is still in the
+      # preloaded sample, so refresh its optimistic lock before assigning it.
+      point.reload.update!(visit: visit)
 
       # Find nearby points within 100 meters and associate them
       nearby_points = Point.where(user_id: user.id)
@@ -679,15 +682,15 @@ namespace :demo do
   # --------------------------------------------------------------------------
 
   TIMELINE_CATEGORIES = {
-    home:   { name: 'Home',           tag: 'home',   icon: '🏠', color: '#22c55e', lat_offset: -0.003,
+    home:   { name: 'Home', tag: 'home', icon: '🏠', color: '#22c55e', lat_offset: -0.003,
 lon_offset: 0.002, note: nil },
-    work:   { name: 'Office',         tag: 'work',   icon: '💼', color: '#3b82f6', lat_offset:  0.008,
+    work:   { name: 'Office', tag: 'work', icon: '💼', color: '#3b82f6', lat_offset:  0.008,
 lon_offset: -0.006, note: nil },
-    coffee: { name: 'Café Süd',       tag: 'coffee', icon: '☕', color: '#f59e0b', lat_offset:  0.002,
+    coffee: { name: 'Café Süd', tag: 'coffee', icon: '☕', color: '#f59e0b', lat_offset:  0.002,
 lon_offset: 0.015, note: 'Good wifi, quiet mornings. Almond croissant > everything.' },
-    food:   { name: 'Bäckerei Meier', tag: 'food',   icon: '🍞',  color: '#ef4444', lat_offset:  0.007,
+    food:   { name: 'Bäckerei Meier', tag: 'food',   icon: '🍞', color: '#ef4444', lat_offset:  0.007,
 lon_offset: -0.003, note: 'Cash only. Sourdough lunch special Thursdays.' },
-    gym:    { name: 'Gym',            tag: 'gym',    icon: '🏋',  color: '#8b5cf6', lat_offset: -0.008,
+    gym:    { name: 'Gym',            tag: 'gym', icon: '🏋', color: '#8b5cf6', lat_offset: -0.008,
 lon_offset: 0.009, note: nil }
   }.freeze
 
@@ -722,7 +725,7 @@ lon_offset: 0.009, note: nil }
       add_timeline_visit(user, places[:work], yesterday.beginning_of_day + 9.hours,
                          yesterday.beginning_of_day + 17.hours,          :confirmed, 'Office', counts)
       add_timeline_visit(user, places[:gym],  yesterday.beginning_of_day + 18.hours,
-                         yesterday.beginning_of_day + 19.hours,          :declined,  'Gym',    counts)
+                         yesterday.beginning_of_day + 19.hours,          :declined, 'Gym', counts)
       add_timeline_visit(user, places[:food], yesterday.beginning_of_day + 19.hours + 30.minutes,
                          yesterday.beginning_of_day + 20.hours + 15.minutes, :suggested, nil, counts,
                          alternates: [places[:food], places[:coffee]])
@@ -737,7 +740,7 @@ lon_offset: 0.009, note: nil }
 
         date = today - days_ago.days
         add_timeline_visit(user, places[:home], date.beginning_of_day, date.beginning_of_day + 8.hours,
-                           :confirmed, 'Home',   counts)
+                           :confirmed, 'Home', counts)
         add_timeline_visit(user, places[:work], date.beginning_of_day + 9.hours, date.beginning_of_day + 17.hours,
                            :confirmed, 'Office', counts)
 

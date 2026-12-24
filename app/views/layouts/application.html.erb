@@ -11,10 +11,14 @@
 
     <%= stylesheet_link_tag "tailwind", "inter-font", "data-turbo-track": "reload" %>
     <%= stylesheet_link_tag "application", "data-turbo-track": "reload" %>
-    <% if ENV['POSTHOG_ENABLED'] == 'true' %>
+    <%= achievement_stylesheet_tags if achievements_visible? %>
+    <% scripts = script_context %>
+    <%= tag.meta(name: 'script-context', content: scripts, data: { turbo_track: 'reload' }) %>
+    <% if scripts == :standard && ENV['POSTHOG_ENABLED'] == 'true' %>
       <%= javascript_include_tag "posthog", "data-turbo-track": "reload" %>
     <% end %>
     <%= javascript_translations %>
+    <%= date_time_preferences_meta_tag %>
     <%= javascript_importmap_tags %>
     <%= turbo_refreshes_with(method: :morph, scroll: :preserve) if morph_page_refreshes? %>
     <%= yield :head %>
@@ -22,16 +26,15 @@
 
     <%= render 'application/favicon' %>
     <%= Sentry.get_trace_propagation_meta.html_safe if Sentry.initialized? %>
-    <% if !DawarichSettings.self_hosted? %>
-      <script async src="https://scripts.simpleanalyticscdn.com/latest.js"></script>
-      <script src="https://rybbit.dwri.xyz/api/script.js" data-site-id="87c1f532b59f" defer></script>
+    <%= product_analytics_head_tags if scripts == :standard %>
+    <% if scripts == :payment %>
       <script async src="https://cdn.paddle.com/paddle/v2/paddle.js" onload="
         Paddle.Environment.set(<%= ENV.fetch('PADDLE_BILLING_ENVIRONMENT', 'production').to_json.html_safe %>);
         Paddle.Initialize({ token: <%= (ENV['PADDLE_BILLING_CLIENT_TOKEN'] || '').to_json.html_safe %> });
       "></script>
     <% end %>
 
-    <% if !DawarichSettings.self_hosted? && ENV['PARTNERO_PROGRAM_ID'].present? %>
+    <% if scripts == :signup && ENV['PARTNERO_PROGRAM_ID'].present? %>
       <script>
         (function(p,t,n,e,r,o){ p['__partnerObject']=r;function f(){
         var c={ a:arguments,q:[]};var r=this.push(c);return "number"!=typeof r?r:f.bind(c.q);}
@@ -43,7 +46,7 @@
       </script>
     <% end %>
 
-    <% if !DawarichSettings.self_hosted? && ENV['GOOGLE_ADS_ID'].present? %>
+    <% if scripts == :signup && ENV['GOOGLE_ADS_ID'].present? %>
       <script async src="https://www.googletagmanager.com/gtag/js?id=<%= j ENV['GOOGLE_ADS_ID'] %>"></script>
       <script>
         window.dataLayer = window.dataLayer || [];
@@ -65,7 +68,9 @@
       <%= render 'shared/navbar' %>
       <%= render 'shared/locale_suggestion' %>
       <%= render 'shared/flash' %>
-      <div class="w-full px-4 sm:px-5 flex-1">
+      <%= queued_analytics_event_tags %>
+      <%= render 'shared/product_analytics' %>
+      <div class="layout-content w-full px-4 sm:px-5 flex-1 flex flex-col">
         <div class="flex w-full min-w-0 gap-5">
           <%= yield %>
         </div>
@@ -78,5 +83,6 @@
     <%# auto_open: false — non-map pages keep the dialog only for the navbar's
         manual "Getting started" trigger; it never pops open on load (N1). %>
     <%= render 'map/onboarding_modal', auto_open: false %>
+    <%= render 'layouts/achievement_unlock_host' %>
   </body>
 </html>

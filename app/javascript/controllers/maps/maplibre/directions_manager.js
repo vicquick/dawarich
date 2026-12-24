@@ -1,7 +1,8 @@
 // DirectionsManager — turn-by-turn routing on the Dawarich map via self-hosted
 // Valhalla (vicquick fork, "synthesize Dawarich + Atlas"). Self-contained:
 // click to set start/destination, draw the route, show distance/time + turns.
-import maplibregl from "maplibre-gl"
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
+import * as maplibregl from "maplibre-gl"
 import {
   cumulativeDistances,
   legEnds,
@@ -110,10 +111,6 @@ export class DirectionsManager {
     return this.controller.map
   }
 
-  get apiKey() {
-    return this.controller.apiKeyValue
-  }
-
   toggle() {
     this.active ? this.disable() : this.enable()
     return this.active
@@ -215,10 +212,10 @@ export class DirectionsManager {
     })
     try {
       const res = await fetch(
-        `/api/v1/transit?api_key=${encodeURIComponent(this.apiKey)}`,
+        `/api/v1/transit`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: apiHeaders(),
           body: JSON.stringify({
             from: this.start,
             to: this.end,
@@ -819,7 +816,7 @@ export class DirectionsManager {
       bolt.href = `bolt://action/rideHailing?pickup_lat=${s.lat}&pickup_lng=${s.lon}&destination_lat=${e.lat}&destination_lng=${e.lon}`
     try {
       const res = await fetch(
-        `/api/v1/ride_providers?lat=${s.lat}&lon=${s.lon}&api_key=${encodeURIComponent(this.apiKey)}`,
+        `/api/v1/ride_providers?lat=${s.lat}&lon=${s.lon}`,
       )
       if (!res.ok) return
       const avail = (await res.json()).providers || []
@@ -1125,10 +1122,10 @@ export class DirectionsManager {
     )
     try {
       const res = await fetch(
-        `/api/v1/directions?api_key=${encodeURIComponent(this.apiKey)}`,
+        `/api/v1/directions`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: apiHeaders(),
           body: JSON.stringify({
             locations: this.orderedStops(),
             costing: this.costing,

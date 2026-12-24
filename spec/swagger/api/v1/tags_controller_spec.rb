@@ -4,16 +4,21 @@ require 'swagger_helper'
 
 RSpec.describe 'Tags API', type: :request do
   let(:user) { create(:user) }
-  let(:api_key) { user.api_key }
+  let(:Authorization) { "Bearer #{user.api_key}" }
 
   path '/api/v1/tags/privacy_zones' do
     get 'Retrieves privacy zone tags' do
       tags 'Tags'
       description 'Returns all tags configured as privacy zones, including their associated places'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '200', 'privacy zones found' do
+        before do
+          tag = create(:tag, user:, privacy_radius_meters: 500)
+          tag.places << create(:place, user:, latitude: 52.5, longitude: 13.4)
+        end
+
         schema type: :array,
                items: {
                  type: :object,
@@ -32,8 +37,22 @@ RSpec.describe 'Tags API', type: :request do
                          id: { type: :integer, description: 'Place ID' },
                          name: { type: :string, description: 'Place name' },
                          latitude: { type: :number, description: 'Latitude coordinate' },
-                         longitude: { type: :number, description: 'Longitude coordinate' }
-                       }
+                         longitude: { type: :number, description: 'Longitude coordinate' },
+                         masked_area: {
+                           type: :object,
+                           nullable: true,
+                           description: 'Circle the map hides around this place. It is larger than the radius and ' \
+                                        'shifted off the place, so the place cannot be found from where the map ' \
+                                        'stops, and it always covers the full radius around the place.',
+                           properties: {
+                             latitude: { type: :number },
+                             longitude: { type: :number },
+                             radius_meters: { type: :integer }
+                           },
+                           required: %w[latitude longitude radius_meters]
+                         }
+                       },
+                       required: %w[id latitude longitude masked_area]
                      }
                    }
                  }
@@ -43,7 +62,7 @@ RSpec.describe 'Tags API', type: :request do
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
 
         run_test!
       end

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 module TimelineHelper
+  include WeekStartHelper
+
   # Interior holes shorter than this are the ordinary seams between a visit
   # ending and the next track starting — real days are full of them, and
   # marking each one costs the marker its meaning. Detection v3 snaps visit
@@ -18,29 +20,6 @@ module TimelineHelper
   # day column scrolls more than it communicates.
   JOURNEY_LEG_MAX_EXTRA_PX = 80
 
-  # "YYYY-MM" for the calendar's initial month. Prefers, in order:
-  #   1. `params[:date]` (the selected day, e.g. "2025-12-11")
-  #   2. `params[:start_at]` (range start, e.g. "2025-12-11T00:00:00")
-  #   3. Today in the user's timezone
-  # Edge case avoided: around UTC midnight, plain Date.current returns the
-  # server-local day, which can differ from the user's day by one.
-  def initial_calendar_month(user)
-    date_param = params[:date].presence || params[:start_at].presence
-    parsed = parse_calendar_date(date_param)
-    return parsed.strftime('%Y-%m') if parsed
-
-    tz = user&.safe_settings&.timezone.presence || 'UTC'
-    Time.use_zone(tz) { Date.current.strftime('%Y-%m') }
-  end
-
-  def parse_calendar_date(value)
-    return nil if value.blank?
-
-    Date.parse(value)
-  rescue ArgumentError, TypeError
-    nil
-  end
-
   # Lower-cased, space-joined string of all tokens a user might type into the
   # rail's search box to find this visit. Baked into the row as
   # `data-search-tokens` so the Stimulus filter is a single substring check.
@@ -56,15 +35,6 @@ module TimelineHelper
     ].flatten.compact.join(' ').downcase
   end
 
-  # visit.duration is MINUTES.
-  # Returns true when the visit covers (effectively) a whole day.
-  def timeline_all_day?(visit)
-    return false unless visit
-    return true if visit.duration.to_i >= 23 * 60
-
-    visit.started_at.hour.zero? && (visit.ended_at - visit.started_at) >= 23.hours
-  end
-
   # minutes -> "Xh Ym" (or "Xm" when < 1h)
   def format_dwell_minutes(minutes)
     minutes = minutes.to_i
@@ -78,23 +48,9 @@ module TimelineHelper
     I18n.t('units.hours_minutes_compact', hours: h, minutes: m)
   end
 
-  # Tracked seconds -> bucket index 0..5
-  def heat_bucket(tracked_seconds)
-    s = tracked_seconds.to_i
-    return 0 if s <= 0
-
-    h = s / 3600.0
-    return 1 if h < 2
-    return 2 if h < 4
-    return 3 if h < 8
-    return 4 if h < 12
-
-    5
-  end
-
   # Hash-entry helpers (Timeline::DayAssembler returns hash-shaped entries).
-  # These intentionally mirror the Visit-object helpers above but operate on
-  # the serialized hash payload, avoiding per-row Visit.find (N+1).
+  # Each operates directly on the serialized hash payload to avoid per-row
+  # Visit.find (N+1).
 
   def visit_entry_display_name(entry)
     entry[:name].presence ||
@@ -143,6 +99,21 @@ module TimelineHelper
     end
   end
 
+  # The day's rows: visits, journeys and gaps, with each map note slotted in at
+  # the moment it describes. Notes join after gaps are measured, so a note
+  # never splits or hides an untracked stretch.
+  def timeline_rows(day)
+    rows = timeline_entries_with_gaps(day[:entries])
+
+    Array(day[:notes]).each do |note|
+      noted_at = Time.iso8601(note[:noted_at])
+      index = rows.index { |row| Time.iso8601((row[:started_at] || row[:noted_at]).to_s) > noted_at }
+      rows.insert(index || rows.size, note.merge(type: 'note'))
+    end
+
+    rows
+  end
+
   def timeline_gap_min_minutes
     return TIMELINE_GAP_MIN_MINUTES if current_user&.visits_redetected_at
 
@@ -172,16 +143,22 @@ module TimelineHelper
   end
 
   # Duration-based heuristic for hash entries. Avoids N+1 Visit lookups.
+  # A later day uses its own share of the visit. On the arrival day the whole
+  # visit's duration says nothing about that day, so only a midnight start counts.
   def visit_entry_all_day?(entry)
-    times = visit_entry_times(entry)
-    duration_minutes = entry[:duration].to_i
-    return true if duration_minutes >= 23 * 60
+    return visit_entry_duration(entry).to_i >= 23 * 60 if entry[:continuation_of_date]
 
+    times = visit_entry_times(entry)
     times[:start_at].hour.zero? && (times[:ended_at] - times[:start_at]) >= 23.hours
   end
 
+  # On the days after a visit started, its row covers only that day's part.
+  def visit_entry_duration(entry)
+    entry[:day_duration] || entry[:duration]
+  end
+
   def visit_entry_times(entry)
-    started = Time.zone.parse(entry[:started_at].to_s)
+    started = Time.zone.parse((entry[:day_started_at] || entry[:started_at]).to_s)
     ended = Time.zone.parse(entry[:ended_at].to_s)
     {
       start_at: started,
@@ -189,6 +166,23 @@ module TimelineHelper
       start_label: I18n.l(started, format: :hour_minute),
       end_label: I18n.l(ended, format: :hour_minute)
     }
+  end
+
+  # The time at the place itself, shown only where its clock reads
+  # differently from the account's at that moment, with the date when the
+  # place is already on another day.
+  def timeline_local_time(entry, time)
+    zone = ActiveSupport::TimeZone[entry[:local_timezone].to_s]
+    return unless zone
+
+    local = time.in_time_zone(zone)
+    account = time.in_time_zone
+    return if local.utc_offset == account.utc_offset
+
+    clock = I18n.l(local, format: :hour_minute)
+    return t('helpers.timeline.local_time', time: clock) if local.to_date == account.to_date
+
+    t('helpers.timeline.local_time_on_date', date: I18n.l(local.to_date, format: :short_month_day), time: clock)
   end
 
   def visit_entry_status(entry)
@@ -214,47 +208,32 @@ module TimelineHelper
     current_user&.visits_redetected_at.present?
   end
 
-  def day_label(day)
-    I18n.l(Date.parse(day[:date].to_s), format: :weekday_month_day)
-  end
-
   def day_total_visits_count(day)
     s = day[:summary] || {}
     s[:confirmed_count].to_i + s[:suggested_count].to_i + s[:declined_count].to_i
   end
 
+  # "November 5 – 7, 2026" for the days a multi-day feed renders.
+  def timeline_range_label(days)
+    period_label(Date.parse(days.first[:date].to_s), Date.parse(days.last[:date].to_s))
+  end
+
+  # "November 5 – 7, 2026", or "November 6, 2026" for a single day.
+  def period_label(from, to)
+    first = from.to_date
+    last = to.to_date
+    return l(first, format: :month_day_year) if first == last
+    # A date format the user chose has no short form to fold two dates into.
+    unless Current.date_time_preferences.date_format == 'auto'
+      return "#{l(first, format: :month_day_year)} – #{l(last, format: :month_day_year)}"
+    end
+
+    same_month = first.year == last.year && first.month == last.month
+    from = l(first, format: first.year == last.year ? :month_day : :month_day_year)
+    "#{from} – #{same_month ? last.day : l(last, format: :month_day)}, #{last.year}"
+  end
+
   def day_bounds_json(day)
     day[:bounds]&.to_json
-  end
-
-  def calendar_month_nav(summary)
-    month_date = Date.parse("#{summary[:month]}-01")
-    {
-      prev: (month_date - 1.month).strftime('%Y-%m'),
-      next: (month_date + 1.month).strftime('%Y-%m'),
-      title: I18n.l(month_date, format: :month_year)
-    }
-  end
-
-  def calendar_weekday_labels
-    I18n.t('calendar.weekday_initials')
-  end
-
-  def calendar_day_number(cell)
-    Date.parse(cell[:date].to_s).day
-  end
-
-  # Returns the space-joined CSS class string for a calendar cell.
-  # Heat bucket is precomputed by Timeline::MonthSummary as a month-relative
-  # grade (1..5 = quintiles of the busiest day in the visible month;
-  # 0 = no activity at all).
-  def calendar_cell_classes(cell)
-    bucket = cell[:heat_bucket].nil? ? heat_bucket(cell[:tracked_seconds]) : cell[:heat_bucket].to_i
-    classes = ['cal-cell', "heat-#{bucket}"]
-    classes << 'has-suggestions' if cell[:suggested_count].to_i.positive?
-    classes << 'out-of-month' unless cell[:in_month]
-    classes << 'disabled' if cell[:disabled]
-    classes << (bucket >= 3 ? 'cal-cell--light-text' : 'cal-cell--dark-text')
-    classes.join(' ')
   end
 end

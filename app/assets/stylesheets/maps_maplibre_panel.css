@@ -28,6 +28,14 @@
     margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+:is(
+    html[aria-busy="true"] #maps-maplibre-container,
+    #maps-maplibre-container:not([data-sidebar-layout-ready])
+  )
+  > :is(.maps-maplibre-container, .map-button-cluster) {
+  transition: none;
+}
+
 .maps-maplibre-container.panel-open {
   margin-left: 480px;
   width: calc(100% - 480px) !important;
@@ -284,7 +292,7 @@
   .maps-maplibre-container.panel-open,
   .maps-maplibre-container.panel-timeline-expanded {
     margin-left: 0;
-    width: 100% !important;
+    width: calc(100% - var(--map-panel-offset, 0px)) !important;
   }
   /* Grabber handle — only meaningful as a bottom sheet. */
   .map-control-panel .panel-drag-handle {
@@ -416,52 +424,6 @@
   }
 }
 
-/* ===== Timeline tab expanded panel ===== */
-/* When the Timeline tab is active, the panel widens so the unified
-   calendar + visit list can breathe. Matching `.panel-timeline-expanded`
-   on the map container keeps the map offset so nothing is obscured. */
-
-.map-control-panel.timeline-expanded {
-  width: 720px;
-  left: -720px;
-}
-
-.map-control-panel.timeline-expanded.open {
-  left: 0;
-}
-
-.maps-maplibre-container.panel-timeline-expanded {
-  margin-left: 720px;
-  width: calc(100% - 720px) !important;
-}
-
-/* Desktop/tablet only (floored at 769px) so these never fight the ≤768px
-   bottom-sheet rules above. */
-@media (min-width: 769px) and (max-width: 1280px) {
-  .map-control-panel.timeline-expanded {
-    width: 620px;
-    left: -620px;
-  }
-  .maps-maplibre-container.panel-timeline-expanded {
-    margin-left: 620px;
-    width: calc(100% - 620px) !important;
-  }
-}
-
-@media (min-width: 769px) and (max-width: 1024px) {
-  .map-control-panel.timeline-expanded {
-    width: 520px;
-    left: -520px;
-  }
-  .maps-maplibre-container.panel-timeline-expanded {
-    margin-left: 520px;
-    width: calc(100% - 520px) !important;
-  }
-}
-
-/* (≤768px timeline-expanded is handled by the bottom-sheet block above —
-   it rises from the bottom and the map stays full-width underneath.) */
-
 /* Respect user motion preferences — cap panel/map transitions. */
 @media (prefers-reduced-motion: reduce) {
   .map-control-panel,
@@ -493,30 +455,40 @@
   border: 1px solid oklch(var(--bc) / 0.15);
   border-radius: 8px;
   padding: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  max-height: calc(100% - 24px);
+}
+
+/* The buttons scroll on short screens; the live dot sits outside this box
+   so its tooltip is not clipped by the scroll overflow. */
+.map-button-cluster__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.map-button-cluster__scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .maps-maplibre-container.panel-open ~ .map-button-cluster {
   left: 492px;
 }
 
-.maps-maplibre-container.panel-timeline-expanded ~ .map-button-cluster {
-  left: 732px;
-}
-
 @media (max-width: 1280px) {
-  .maps-maplibre-container.panel-timeline-expanded ~ .map-button-cluster {
-    left: 632px;
+  .maps-maplibre-container.panel-open ~ .map-button-cluster {
+    left: 432px;
   }
 }
 
 @media (max-width: 1024px) {
   .maps-maplibre-container.panel-open ~ .map-button-cluster {
     left: 392px;
-  }
-  .maps-maplibre-container.panel-timeline-expanded ~ .map-button-cluster {
-    left: 532px;
   }
 }
 
@@ -538,21 +510,19 @@
   position: relative;
   width: 40px;
   height: 40px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 0;
-  background: transparent;
+  background: oklch(var(--b1));
   border-radius: 6px;
   cursor: pointer;
   color: oklch(var(--bc) / 0.75);
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
 }
 
 .map-button-cluster__btn:hover {
-  background: oklch(var(--bc) / 0.08);
+  background: color-mix(in oklab, oklch(var(--bc)) 6%, oklch(var(--b1)));
   color: oklch(var(--bc));
 }
 
@@ -571,28 +541,39 @@
   color: oklch(var(--pc));
 }
 
-.map-button-cluster__btn--create {
-  color: #22c55e;
-}
-
-.map-button-cluster__btn--create:hover {
-  background: rgba(34, 197, 94, 0.12);
-  color: #22c55e;
-}
-
-/* When Create is the active tab, the green icon-on-blue ends up low
-   contrast. Lean into the create accent color for the active state too —
-   green background, white glyph — so the active state reads cleanly and
-   keeps the button's semantic color. Higher-specificity selector wins
-   over the generic `--active` rule above. */
-.map-button-cluster__btn--create.map-button-cluster__btn--active,
-.map-button-cluster__btn--create.map-button-cluster__btn--active:hover {
-  background: #22c55e;
-  color: white;
-}
-
 .map-button-cluster__btn--muted {
   opacity: 0.6;
+}
+
+/* Live updates: a dot at the foot of the cluster. */
+.map-button-cluster__live {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0;
+  cursor: help;
+}
+
+.map-button-cluster__live.hidden {
+  display: none;
+}
+
+.map-button-cluster__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: oklch(var(--su));
+}
+
+.map-button-cluster__live[data-state="disconnected"] .map-button-cluster__dot {
+  background: oklch(var(--wa));
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-button-cluster__live[data-state="disconnected"]
+    .map-button-cluster__dot {
+    animation: none;
+  }
 }
 
 .map-button-cluster__btn--muted:hover {
@@ -606,6 +587,7 @@
 
 .map-button-cluster__divider {
   height: 1px;
+  flex: none;
   background: oklch(var(--bc) / 0.1);
   margin: 2px 4px;
 }
@@ -628,12 +610,430 @@
   white-space: nowrap;
 }
 
-/* Mobile — collapse to Timeline + Layers + overflow */
-@media (max-width: 640px) {
-  .map-button-cluster__btn[data-tab="search"],
-  .map-button-cluster__btn[data-tab="tools"],
-  .map-button-cluster__btn[data-tab="settings"],
-  .map-button-cluster__divider {
+/* Point edit history — floating map chrome, flat at rest. */
+.map-edit-history {
+  width: 19rem;
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  color: oklch(var(--bc));
+  font-size: 0.875rem;
+  background: oklch(var(--b1) / 0.95);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid oklch(var(--bc) / 0.15);
+  border-radius: 8px;
+}
+
+.map-edit-history__header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid oklch(var(--bc) / 0.1);
+}
+
+.map-edit-history[aria-busy="true"] .map-edit-history__header::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 40%;
+  height: 2px;
+  background: oklch(var(--p));
+  animation: map-edit-history-saving 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes map-edit-history-saving {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-edit-history[aria-busy="true"] .map-edit-history__header::after {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+.map-edit-history__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  hyphens: auto;
+  hyphenate-limit-chars: 12 5 5;
+  overflow-wrap: anywhere;
+}
+
+.map-edit-history__capacity {
+  flex: none;
+  color: oklch(var(--bc) / 0.6);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-edit-history__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.map-edit-history__divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: oklch(var(--bc) / 0.15);
+}
+
+.map-edit-history__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: oklch(var(--bc) / 0.75);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.map-edit-history__icon:hover:not(:disabled) {
+  color: oklch(var(--bc));
+  background: oklch(var(--bc) / 0.08);
+}
+
+.map-edit-history__icon:disabled {
+  color: oklch(var(--bc) / 0.25);
+  cursor: default;
+}
+
+.map-edit-history button:focus-visible {
+  outline: 2px solid oklch(var(--p));
+  outline-offset: 1px;
+}
+
+.map-edit-history__list {
+  max-height: 14rem;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.map-edit-history__entry {
+  position: relative;
+}
+
+.map-edit-history__entry::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 16px;
+  width: 1px;
+  background: oklch(var(--bc) / 0.12);
+}
+
+.map-edit-history__entry:first-child::before {
+  top: 50%;
+}
+
+.map-edit-history__entry:last-child::before {
+  bottom: 50%;
+}
+
+.map-edit-history__entry:only-child::before {
+  display: none;
+}
+
+.map-edit-history__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 12px 6px 30px;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.map-edit-history__step:hover:not(:disabled) {
+  background: oklch(var(--bc) / 0.06);
+}
+
+.map-edit-history__step:disabled {
+  cursor: progress;
+}
+
+.map-edit-history__step::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  background: oklch(var(--bc) / 0.45);
+  border-radius: 50%;
+}
+
+.map-edit-history__distance {
+  font-weight: 600;
+}
+
+.map-edit-history__point,
+.map-edit-history__time {
+  color: oklch(var(--bc) / 0.6);
+  font-size: 0.75rem;
+}
+
+.map-edit-history__point {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-edit-history__entry[data-state="current"] .map-edit-history__step::before {
+  left: 12px;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  background: oklch(var(--p));
+}
+
+.map-edit-history__entry[data-state="undone"] .map-edit-history__step {
+  color: oklch(var(--bc) / 0.5);
+}
+
+.map-edit-history__entry[data-state="undone"] .map-edit-history__step::before {
+  background: oklch(var(--b1));
+  border: 1.5px solid oklch(var(--bc) / 0.35);
+}
+
+@media (pointer: coarse) {
+  .map-edit-history__icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .map-edit-history__step {
+    min-height: 40px;
+  }
+}
+
+/* Trip plan — numbered stop markers and the caption that names the map. */
+.trip-plan-marker {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: var(--trip-plan-marker-color, oklch(var(--p)));
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  cursor: default;
+}
+
+.trip-plan-caption {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  color: oklch(var(--bc));
+  font-size: 0.8125rem;
+  background: oklch(var(--b1) / 0.95);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid oklch(var(--bc) / 0.15);
+  border-radius: 8px;
+}
+
+.trip-plan-caption--compact {
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+/* Layers tab: one tile per layer, options for the enabled layers below */
+.layer-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: 8px;
+}
+
+.layer-tile {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 76px;
+  padding: 14px 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--rounded-box, 0.625rem);
+  background-color: oklch(var(--b1));
+  text-align: center;
+  cursor: pointer;
+}
+
+.layer-tile:hover {
+  background-color: color-mix(in oklab, oklch(var(--bc)) 4%, oklch(var(--b1)));
+}
+
+/* Preview card for a layer tile: a popover, so it floats over the map
+   instead of being clipped by the scrolling panel. */
+.layer-preview-card {
+  position: fixed;
+  inset: auto;
+  width: min(23rem, calc(100vw - 16px));
+  margin: 0;
+  padding: 0 0 12px;
+  overflow: hidden;
+  border: 1px solid oklch(var(--bc) / 0.15);
+  border-radius: 12px;
+  background: oklch(var(--b1));
+  color: oklch(var(--bc));
+  text-align: left;
+  box-shadow: 0 8px 24px oklch(0 0 0 / 0.25);
+  pointer-events: none;
+}
+
+/* Without the Popover API nothing hides the card, so it must not render. */
+@supports not selector(:popover-open) {
+  .layer-preview-card {
     display: none;
   }
+}
+
+.layer-preview-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 368 / 200;
+  background: oklch(var(--b2));
+}
+
+.layer-preview-card__title {
+  padding: 10px 14px 0;
+  font-weight: 600;
+}
+
+.layer-preview-card__text {
+  padding: 2px 14px 0;
+  color: oklch(var(--bc) / 0.7);
+  font-size: 13px;
+}
+
+.layer-tile__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.layer-tile:has(.layer-tile__input:focus-visible) {
+  outline: 2px solid oklch(var(--p));
+  outline-offset: 1px;
+}
+
+.layer-tile:has(.layer-tile__input:checked) {
+  background-color: color-mix(in oklab, oklch(var(--p)) 12%, oklch(var(--b1)));
+}
+
+.layer-tile:has(.layer-tile__input:disabled) {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.layer-tile__icon {
+  width: 20px;
+  height: 20px;
+  color: oklch(var(--bc) / 0.75);
+}
+
+.layer-tile:has(.layer-tile__input:checked) .layer-tile__icon {
+  color: oklch(var(--p));
+}
+
+.layer-tile__label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+.layer-tile__badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  line-height: 1;
+}
+
+[data-tab-content="layers"]:has(
+    [data-maps--maplibre-target="pointsToggle"]:not(:checked)
+  )
+  [data-layer-options="points"] {
+  display: none;
+}
+
+[data-tab-content="layers"]:has(
+    [data-maps--maplibre-target="fogToggle"]:not(:checked)
+  )
+  [data-layer-options="fog"] {
+  display: none;
+}
+
+.layer-options {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid oklch(var(--bc) / 0.1);
+}
+
+.layer-options__label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: oklch(var(--bc) / 0.6);
 }

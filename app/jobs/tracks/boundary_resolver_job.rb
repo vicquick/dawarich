@@ -54,14 +54,34 @@ class Tracks::BoundaryResolverJob < ApplicationJob
 
   def resolve_boundary_tracks
     Tracks::PerUserLock.with_user_lock(user.id) do
-      Tracks::BoundaryDetector.new(user).resolve_cross_chunk_tracks
+      protected_ids = user.shared_links.active.track.pluck(:resource_id).to_set
+      incoming_ids = session_manager.get_session_data&.dig('metadata', 'incoming_ids') || []
+      Tracks::HandoffSplitter.new(user).call(since: generation_started_at, protected_ids:)
+      detector = Tracks::BoundaryDetector.new(user, orphan_range: untracked_range,
+                                                   created_since: generation_started_at, incoming_ids:)
+      resolved = detector.resolve_cross_chunk_tracks
+      result = Tracks::MetadataRefresher.new(user).call
+      data = session_manager.get_session_data
+      if data
+        session_manager.update_session(metadata: (data['metadata'] || {}).merge('track_metadata_refresh' => result))
+      end
+      resolved
     end
   end
 
-  def finalize_session(_boundary_tracks_resolved)
-    session_data = session_manager.get_session_data
-    session_data['tracks_created']
+  def untracked_range
+    metadata = session_manager.get_session_data&.dig('metadata') || {}
+    return unless metadata['untracked_only'] && metadata['start_at'] && metadata['end_at']
 
+    Time.zone.parse(metadata['start_at']).to_i..Time.zone.parse(metadata['end_at']).to_i
+  end
+
+  def generation_started_at
+    started_at = session_manager.get_session_data&.dig('started_at')
+    [started_at && Time.zone.parse(started_at), Tracks::HandoffSplitter::RECENT_WINDOW.ago].compact.min
+  end
+
+  def finalize_session(_boundary_tracks_resolved)
     session_manager.mark_completed
   end
 

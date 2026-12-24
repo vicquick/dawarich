@@ -13,10 +13,6 @@ RSpec.describe Points::NightlyReverseGeocodingJob, type: :job do
     end
 
     context 'when reverse geocoding is disabled' do
-      before do
-        allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(false)
-      end
-
       let!(:point_without_geocoding) do
         create(:point, user: user, reverse_geocoded_at: nil)
       end
@@ -40,10 +36,23 @@ RSpec.describe Points::NightlyReverseGeocodingJob, type: :job do
       end
     end
 
-    context 'when reverse geocoding is enabled' do
-      before do
-        allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(true)
+    context 'when resolving the geocoding config' do
+      before { configure_instance_geocoding }
+
+      it 'resolves the config once per run, not per user or per point' do
+        other_user = create(:user)
+        create_list(:point, 2, user: user, reverse_geocoded_at: nil)
+        create_list(:point, 2, user: other_user, reverse_geocoded_at: nil)
+        allow(Geocoding::Config).to receive(:resolved_config).and_call_original
+
+        described_class.perform_now
+
+        expect(Geocoding::Config).to have_received(:resolved_config).once
       end
+    end
+
+    context 'when reverse geocoding is enabled' do
+      before { configure_instance_geocoding }
 
       context 'with no points needing reverse geocoding' do
         let!(:geocoded_point) do
@@ -84,35 +93,37 @@ RSpec.describe Points::NightlyReverseGeocodingJob, type: :job do
           expect { described_class.perform_now }.to have_enqueued_job(ReverseGeocodingJob).exactly(3).times
         end
 
-        it 'enqueues jobs with force: true to bypass the dedup guard' do
+        it 'enqueues jobs with force: false to preserve the dedup guard' do
           expect { described_class.perform_now }
             .to have_enqueued_job(ReverseGeocodingJob)
-            .with('Point', point_without_geocoding1.id, force: true)
+            .with('Point', point_without_geocoding1.id, force: false)
             .and have_enqueued_job(ReverseGeocodingJob)
-            .with('Point', point_without_geocoding2.id, force: true)
+            .with('Point', point_without_geocoding2.id, force: false)
             .and have_enqueued_job(ReverseGeocodingJob)
-            .with('Point', point_without_geocoding3.id, force: true)
+            .with('Point', point_without_geocoding3.id, force: false)
         end
 
-        it 'enqueues even when dedup keys already exist (rescue path)' do
+        it 'keeps pending claims instead of enqueueing duplicates' do
           Sidekiq.redis do |r|
             [point_without_geocoding1, point_without_geocoding2, point_without_geocoding3].each do |p|
-              r.set(Point.geocode_dedup_key(p.id), 1, ex: Point::GEOCODE_DEDUP_TTL)
+              r.set(Point.geocode_dedup_key(p.id), 1, ex: 86_400)
             end
           end
 
-          expect { described_class.perform_now }
-            .to have_enqueued_job(ReverseGeocodingJob).exactly(3).times
+          expect { described_class.perform_now }.not_to have_enqueued_job(ReverseGeocodingJob)
         end
 
-        it 'uses find_each with correct batch size' do
-          relation_mock = double('ActiveRecord::Relation')
-          allow(Point).to receive(:not_reverse_geocoded).and_return(relation_mock)
-          allow(relation_mock).to receive(:find_each).with(batch_size: 1000)
+        it 'skips legacy points without time or coordinates, including cache invalidation' do
+          incomplete_user = create(:user)
+          untimed, unlocated = create_list(:point, 2, user: incomplete_user)
+          untimed.update_column(:timestamp, nil)
+          unlocated.update_column(:lonlat, nil)
+          Sidekiq.redis { |r| r.del(Point.geocode_dedup_key(untimed.id), Point.geocode_dedup_key(unlocated.id)) }
+          clear_enqueued_jobs
+          allow(Cache::InvalidateUserCaches).to receive(:new).and_call_original
 
-          described_class.perform_now
-
-          expect(relation_mock).to have_received(:find_each).with(batch_size: 1000)
+          expect { described_class.perform_now }.to have_enqueued_job(ReverseGeocodingJob).exactly(3).times
+          expect(Cache::InvalidateUserCaches).not_to have_received(:new).with(incomplete_user.id)
         end
 
         it 'invalidates caches for all affected users' do
@@ -158,6 +169,22 @@ RSpec.describe Points::NightlyReverseGeocodingJob, type: :job do
       end
     end
 
+    context 'when the provider is over its limit' do
+      before do
+        configure_instance_geocoding
+        create_list(:point, 2, user: user, reverse_geocoded_at: nil)
+        Geocoding::Cooldown.start(Geocoding::Config.resolved_config)
+      end
+
+      it 'queues no lookups that would only be skipped' do
+        expect { described_class.perform_now }.not_to have_enqueued_job(ReverseGeocodingJob)
+      end
+
+      it 'resumes the backlog when the cooldown ends instead' do
+        expect { described_class.perform_now }.to have_enqueued_job(Points::ResumeReverseGeocodingJob)
+      end
+    end
+
     describe 'queue configuration' do
       it 'uses the reverse_geocoding queue' do
         expect(described_class.queue_name).to eq('reverse_geocoding')
@@ -165,22 +192,45 @@ RSpec.describe Points::NightlyReverseGeocodingJob, type: :job do
     end
 
     describe 'error handling' do
-      before do
-        allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(true)
-      end
+      before { configure_instance_geocoding }
 
       let!(:point_without_geocoding) do
         create(:point, user: user, reverse_geocoded_at: nil)
       end
 
-      context 'when a point fails to reverse geocode' do
-        before do
-          allow_any_instance_of(Point).to receive(:async_reverse_geocode).and_raise(StandardError, 'API error')
-        end
+      it 'releases the claim and propagates an enqueue failure for retry' do
+        Sidekiq.redis { |r| r.del(Point.geocode_dedup_key(point_without_geocoding.id)) }
+        allow(ActiveJob).to receive(:perform_all_later).and_raise(RedisClient::CannotConnectError)
 
-        it 'continues processing other points despite individual failures' do
-          expect { described_class.perform_now }.to raise_error(StandardError, 'API error')
-        end
+        expect { described_class.perform_now }.to raise_error(RedisClient::CannotConnectError)
+        expect(Point.claim_geocode_ids([point_without_geocoding.id])).to eq([point_without_geocoding.id])
+      end
+    end
+
+    context 'when the environment pins a provider' do
+      before do
+        ENV['PHOTON_API_HOST'] = 'photon.pinned.example.com'
+        InstanceSettings::Resolver.reset!
+      end
+
+      it 'enqueues geocoding for the points of every user' do
+        other_user = create(:user)
+        point = create(:point, user: user, reverse_geocoded_at: nil)
+        other_point = create(:point, user: other_user, reverse_geocoded_at: nil)
+
+        described_class.perform_now
+
+        expect(ReverseGeocodingJob).to have_been_enqueued.with('Point', point.id, force: false)
+        expect(ReverseGeocodingJob).to have_been_enqueued.with('Point', other_point.id, force: false)
+      end
+    end
+
+    context 'when only a per-user geocoding setting exists' do
+      it 'does not enqueue geocoding' do
+        create(:service_setting, :active, user: user)
+        create(:point, user: user, reverse_geocoded_at: nil)
+
+        expect { described_class.perform_now }.not_to have_enqueued_job(ReverseGeocodingJob)
       end
     end
   end

@@ -3,22 +3,30 @@
 class Users::SafeSettings
   attr_reader :settings
 
-  GATED_MAP_LAYERS = ['Heatmap', 'Fog of War', 'Scratch map'].freeze
-
   MIN_MINUTES_BETWEEN_ROUTES = 1
   MAX_MINUTES_BETWEEN_ROUTES = 1440
 
   FOG_OF_WAR_MODES = %w[points hexagons].freeze
 
+  # Features a user can switch off in general settings, stored as
+  # "<feature>_enabled". A missing key means the feature is on.
+  TOGGLEABLE_FEATURES = %w[family achievements trip_detection].freeze
+
+  def self.feature_enabled?(settings, feature)
+    ActiveModel::Type::Boolean.new.cast(settings["#{feature}_enabled"]) != false
+  end
+
   DEFAULT_VALUES = {
     'fog_of_war_meters' => 50,
     'fog_of_war_threshold' => 50,
-    'fog_of_war_mode' => 'points',
+    'fog_of_war_mode' => 'hexagons',
     'meters_between_routes' => 500,
     'preferred_map_layer' => 'OpenStreetMap',
     'speed_colored_routes' => false,
+    'speed_color_scale' => '0:#00ff00|15:#00ffff|30:#ff00ff|50:#ffff00|100:#ff3300',
     'points_rendering_mode' => 'raw',
     'minutes_between_routes' => 30,
+    'split_tracks_at_midnight' => false,
     'time_threshold_minutes' => 30,
     'merge_threshold_minutes' => 15,
     'live_map_enabled' => true,
@@ -37,11 +45,21 @@ class Users::SafeSettings
     'airtrail_api_key' => nil,
     'airtrail_skip_ssl_verification' => false,
     'airtrail_last_synced_at' => nil,
+    'teslamate_url' => nil,
+    'teslamate_username' => nil,
+    'teslamate_password' => nil,
+    'teslamate_api_token' => nil,
+    'teslamate_skip_ssl_verification' => false,
+    'teslamate_last_synced_at' => nil,
+    'teslamate_last_synced_url' => nil,
+    'teslamate_processing_pending' => false,
+    'teslamate_processing_pending_url' => nil,
     'maps' => { 'distance_unit' => 'km' },
     'visits_suggestions_enabled' => 'true',
     'enabled_map_layers' => %w[Tracks Heatmap],
     'maps_maplibre_style' => 'light',
     'maps_maplibre_tiles_url' => nil,
+    'maps_maplibre_tiles_fallback' => false,
     'maps_maplibre_custom_theme' => {
       'base' => 'noir',
       'tokens' => {
@@ -58,74 +76,116 @@ class Users::SafeSettings
     'supporter_github_username' => nil,
     'show_supporter_badge' => true,
     'min_minutes_spent_in_city' => 60,
-    'max_gap_minutes_in_city' => 120,
     # GPS noise filtering (Points::AnomalyFilter)
     'gps_filtering_enabled' => true,
+    'gps_accuracy_filter_enabled' => false,
+    'gps_accuracy_threshold' => 100,
     'timezone' => ENV.fetch('TIME_ZONE', 'UTC'),
+    'date_format' => 'auto',
+    'time_format' => 'auto',
+    'first_day_of_week' => 'monday',
     'visit_radius_meters' => 100,
     'visit_min_points' => 3,
     'visit_min_duration_minutes' => 5,
     'point_dragging_enabled' => false,
-    'points_tiled_rendering' => false
+    'points_tiled_rendering' => true,
+    'family_enabled' => true,
+    'achievements_enabled' => true,
+    'trip_detection_enabled' => true
   }.freeze
+
+  # Map look settings that the map's Reset restores by deleting the stored
+  # values. Dotted keys live inside the nested `maps` hash.
+  APPEARANCE_KEYS = %w[
+    maps_maplibre_style maps_maplibre_custom_theme maps_maplibre_tiles_url
+    maps_maplibre_tiles_fallback track_color enabled_map_layers places_tag_filters
+    globe_projection speed_colored_routes speed_color_scale
+    fog_of_war_mode fog_of_war_meters fog_of_war_threshold
+    maps.hidden_tile_categories maps.disabled_poi_groups
+  ].freeze
+
+  GPS_ACCURACY_THRESHOLD_MIN = 50
+  GPS_ACCURACY_THRESHOLD_MAX = 1000
 
   def initialize(settings = {}, plan: nil)
     settings = {} unless settings.is_a?(Hash)
 
-    @settings = DEFAULT_VALUES.deep_dup.deep_merge(settings)
+    @provided_settings = settings
     @plan = plan
+    @settings = DEFAULT_VALUES.deep_dup.deep_merge(settings)
+    @settings = Users::PlanSettingsGate.visible(@settings) if lite?
   end
 
   def config
     {
       fog_of_war_meters: fog_of_war_meters,
-      meters_between_routes: meters_between_routes,
       preferred_map_layer: preferred_map_layer,
-      speed_colored_routes: speed_colored_routes,
-      points_rendering_mode: points_rendering_mode,
-      minutes_between_routes: minutes_between_routes,
       time_threshold_minutes: time_threshold_minutes,
       merge_threshold_minutes: merge_threshold_minutes,
       live_map_enabled: live_map_enabled,
-      route_opacity: route_opacity,
-      route_color: route_color,
       track_color: track_color,
-      immich_url: immich_url,
-      immich_api_key: immich_api_key,
-      photoprism_url: photoprism_url,
-      photoprism_api_key: photoprism_api_key,
-      airtrail_url: airtrail_url,
-      airtrail_api_key: airtrail_api_key,
+      immich_url: Users::IntegrationSettingKeys.without_credentials(immich_url),
+      immich_configured: immich_url.present? && immich_api_key.present?,
+      photoprism_url: Users::IntegrationSettingKeys.without_credentials(photoprism_url),
+      photoprism_configured: photoprism_url.present? && photoprism_api_key.present?,
+      airtrail_url: Users::IntegrationSettingKeys.without_credentials(airtrail_url),
+      airtrail_configured: airtrail_url.present? && airtrail_api_key.present?,
       maps: maps,
       distance_unit: distance_unit,
       visits_suggestions_enabled: visits_suggestions_enabled?,
-      speed_color_scale: speed_color_scale,
       fog_of_war_threshold: fog_of_war_threshold,
       fog_of_war_mode: fog_of_war_mode,
       enabled_map_layers: enabled_map_layers,
+      places_tag_filters: places_tag_filters,
       maps_maplibre_style: maps_maplibre_style,
       maps_maplibre_tiles_url: maps_maplibre_tiles_url,
+      maps_maplibre_tiles_fallback: maps_maplibre_tiles_fallback?,
       maps_maplibre_custom_theme: maps_maplibre_custom_theme,
       globe_projection: globe_projection,
       enabled_transportation_modes: enabled_transportation_modes,
       min_minutes_spent_in_city: min_minutes_spent_in_city,
-      max_gap_minutes_in_city: max_gap_minutes_in_city,
       gps_filtering_enabled: gps_filtering_enabled?,
+      gps_accuracy_filter_enabled: gps_accuracy_filter_enabled?,
+      gps_accuracy_threshold: gps_accuracy_threshold,
       timezone: timezone,
       visit_radius_meters: visit_radius_meters,
       visit_min_points: visit_min_points,
       visit_min_duration_minutes: visit_min_duration_minutes,
       point_dragging_enabled: point_dragging_enabled?,
-      points_tiled_rendering: points_tiled_rendering?
+      family_enabled: feature_enabled?('family'),
+      achievements_enabled: feature_enabled?('achievements'),
+      trip_detection_enabled: trip_detection_enabled?
     }
   end
 
+  def feature_enabled?(feature)
+    self.class.feature_enabled?(settings, feature)
+  end
+
+  # Preserve the public API contract for clients that still synchronize
+  # classic-renderer settings, without exposing those settings to MapLibre.
+  def api_config
+    config.merge(
+      meters_between_routes: meters_between_routes,
+      speed_colored_routes: speed_colored_routes,
+      points_rendering_mode: points_rendering_mode,
+      minutes_between_routes: minutes_between_routes,
+      split_tracks_at_midnight: split_tracks_at_midnight?,
+      route_opacity: route_opacity,
+      route_color: route_color,
+      speed_color_scale: speed_color_scale,
+      points_tiled_rendering: points_tiled_rendering?,
+      **date_time_preferences.to_h
+    )
+  end
+
   def fog_of_war_meters
-    settings['fog_of_war_meters']
+    positive_integer('fog_of_war_meters')
   end
 
   def meters_between_routes
-    settings['meters_between_routes']
+    meters = settings['meters_between_routes'].to_i
+    meters.positive? ? meters : DEFAULT_VALUES['meters_between_routes']
   end
 
   def preferred_map_layer
@@ -168,6 +228,9 @@ class Users::SafeSettings
   end
 
   def track_color
+    return settings['track_color'] if @provided_settings.key?('track_color')
+    return settings['route_color'] if Array(@provided_settings['enabled_map_layers']).include?('Routes')
+
     settings['track_color']
   end
 
@@ -207,20 +270,55 @@ class Users::SafeSettings
     ActiveModel::Type::Boolean.new.cast(settings['airtrail_skip_ssl_verification'])
   end
 
-  def maps
-    m = settings['maps']
-    return m unless lite?
+  def teslamate_url
+    settings['teslamate_url']
+  end
 
-    # Lite users cannot customize map layers or POI groups
-    m&.except('hidden_tile_categories', 'disabled_poi_groups') || m
+  def teslamate_username
+    settings['teslamate_username']
+  end
+
+  def teslamate_password
+    settings['teslamate_password']
+  end
+
+  def teslamate_api_token
+    settings['teslamate_api_token']
+  end
+
+  def teslamate_skip_ssl_verification
+    ActiveModel::Type::Boolean.new.cast(settings['teslamate_skip_ssl_verification'])
+  end
+
+  def maps
+    settings['maps']
   end
 
   def distance_unit
     settings.dig('maps', 'distance_unit') || DEFAULT_VALUES.dig('maps', 'distance_unit')
   end
 
+  def trip_detection_enabled?
+    feature_enabled?('trip_detection')
+  end
+
+  def self.parse_trip_detection_max_days(value)
+    return unless /\A[0-9]{1,3}\z/.match?(value.to_s)
+
+    value.to_i.presence_in(Trips::Detection::Policy::MAX_DAYS_RANGE)
+  end
+
+  def trip_detection_max_days
+    self.class.parse_trip_detection_max_days(settings['trip_detection_max_days']) ||
+      Trips::Detection::Policy::DEFAULT_MAX_DAYS
+  end
+
+  def trip_detection_long_absence?
+    ActiveModel::Type::Boolean.new.cast(settings['trip_detection_long_absence']) == true
+  end
+
   def visits_suggestions_enabled?
-    settings['visits_suggestions_enabled'] == 'true'
+    ActiveModel::Type::Boolean.new.cast(settings['visits_suggestions_enabled']) == true
   end
 
   def speed_color_scale
@@ -228,17 +326,28 @@ class Users::SafeSettings
   end
 
   def fog_of_war_threshold
-    settings['fog_of_war_threshold']
+    positive_integer('fog_of_war_threshold')
   end
 
   def fog_of_war_mode
     value = settings['fog_of_war_mode'].to_s
-    FOG_OF_WAR_MODES.include?(value) ? value : 'points'
+    FOG_OF_WAR_MODES.include?(value) ? value : DEFAULT_VALUES['fog_of_war_mode']
   end
 
   def enabled_map_layers
-    layers = settings['enabled_map_layers']
-    lite? ? layers - GATED_MAP_LAYERS : layers
+    layers = Array(settings['enabled_map_layers']).dup
+    layers << 'Tracks' if layers.include?('Routes')
+    layers.delete('Routes')
+    layers.push('Places', 'Place boundaries') if layers.delete('Areas')
+    layers.uniq!
+    layers
+  end
+
+  def places_tag_filters
+    filters = settings['places_tag_filters']
+    return if filters.nil?
+
+    Array(filters).map { |value| value == 'untagged' ? value : value.to_i }
   end
 
   def maps_maplibre_style
@@ -253,9 +362,11 @@ class Users::SafeSettings
     settings['maps_maplibre_tiles_url']
   end
 
-  def globe_projection
-    return false if lite?
+  def maps_maplibre_tiles_fallback?
+    ActiveModel::Type::Boolean.new.cast(settings['maps_maplibre_tiles_fallback']) || false
+  end
 
+  def globe_projection
     ActiveModel::Type::Boolean.new.cast(settings['globe_projection'])
   end
 
@@ -282,6 +393,10 @@ class Users::SafeSettings
     settings['supporter_github_username']
   end
 
+  def app_store_supporter?
+    ActiveModel::Type::Boolean.new.cast(settings['app_store_supporter']) == true
+  end
+
   def show_supporter_badge?
     value = settings['show_supporter_badge']
     return true if value.nil?
@@ -302,12 +417,16 @@ class Users::SafeSettings
     (settings['min_minutes_spent_in_city'] || DEFAULT_VALUES['min_minutes_spent_in_city']).to_i
   end
 
-  def max_gap_minutes_in_city
-    (settings['max_gap_minutes_in_city'] || DEFAULT_VALUES['max_gap_minutes_in_city']).to_i
-  end
-
   def timezone
     settings['timezone'] || DEFAULT_VALUES['timezone']
+  end
+
+  def date_time_preferences
+    Users::DateTimePreferences.new(
+      date_format: settings['date_format'],
+      time_format: settings['time_format'],
+      first_day_of_week: settings['first_day_of_week']
+    )
   end
 
   def persisted_timezone
@@ -321,12 +440,27 @@ class Users::SafeSettings
     ActiveModel::Type::Boolean.new.cast(value)
   end
 
+  # Off unless the user turns it on: the old slider saved a threshold on every
+  # settings save, so a stored value alone is not a choice to filter by it.
+  def gps_accuracy_filter_enabled?
+    ActiveModel::Type::Boolean.new.cast(settings['gps_accuracy_filter_enabled']) || false
+  end
+
+  def gps_accuracy_threshold
+    raw = settings['gps_accuracy_threshold'].presence || DEFAULT_VALUES['gps_accuracy_threshold']
+    raw.to_i.clamp(GPS_ACCURACY_THRESHOLD_MIN, GPS_ACCURACY_THRESHOLD_MAX)
+  end
+
+  def split_tracks_at_midnight?
+    ActiveModel::Type::Boolean.new.cast(settings['split_tracks_at_midnight']) || false
+  end
+
   def point_dragging_enabled?
     ActiveModel::Type::Boolean.new.cast(settings['point_dragging_enabled']) || false
   end
 
   def points_tiled_rendering?
-    ActiveModel::Type::Boolean.new.cast(settings['points_tiled_rendering']) || false
+    true
   end
 
   def visit_radius_meters
@@ -346,6 +480,11 @@ class Users::SafeSettings
 
   def lite?
     @plan&.to_sym == :lite
+  end
+
+  def positive_integer(key)
+    value = settings[key].to_i
+    value.positive? ? value : DEFAULT_VALUES[key]
   end
 
   def fetch_with_legacy_fallback(new_key, legacy_key, default:)

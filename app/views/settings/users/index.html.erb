@@ -25,8 +25,13 @@
 
   <div class="flex flex-col lg:flex-row w-full my-10 space-x-4">
     <div class="overflow-x-auto w-10/12 mx-auto">
-      <div class="flex items-center justify-between mb-4">
-        <button class="btn" onclick="create_user.showModal()"><%= t('.add_new_user') %></button>
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div class="flex flex-wrap gap-2">
+          <button class="btn" onclick="create_user.showModal()"><%= t('.add_new_user') %></button>
+          <% if email_password_login_enabled? %>
+            <button class="btn btn-primary" onclick="invite_user.showModal()"><%= t('.invite_user') %></button>
+          <% end %>
+        </div>
         <%= form_with url: settings_users_path, method: :get, data: { turbo: false }, class: 'flex gap-2' do %>
           <input type="text" name="search" value="<%= params[:search] %>" placeholder="<%= t('.search_by_email') %>" class="input input-bordered input-sm w-64" />
           <button type="submit" class="btn btn-sm btn-ghost"><%= t('.search') %></button>
@@ -52,11 +57,12 @@
             <tr>
               <td>
                 <div>
-                  <%= link_to user.email, settings_user_path(user), class: 'font-bold underline hover:no-underline' %>
+                  <%= link_to user.email, settings_user_path(user), class: 'font-medium underline hover:no-underline' %>
                 </div>
               </td>
               <td>
-                <% if user.admin? %>
+                <%# The stored flag, like the edit form: re-enabling the account restores the role. %>
+                <% if user[:admin] %>
                   <span class="badge badge-primary"><%= t('.admin') %></span>
                 <% else %>
                   <span class="badge badge-ghost"><%= t('.user') %></span>
@@ -102,9 +108,26 @@
   </div>
 </div>
 
+<% if email_password_login_enabled? %>
+  <dialog id="invite_user" class="modal" aria-labelledby="invite-title">
+    <div class="modal-box">
+      <h3 id="invite-title" class="text-lg font-medium"><%= t('.invite_user') %></h3>
+      <p class="my-3 text-sm"><%= t('.invite_hint') %></p>
+      <%= form_with scope: :user, url: invite_settings_users_path, data: { turbo: false } do |f| %>
+        <%= f.label :email, t('.email'), for: 'invite-email' %>
+        <%= f.email_field :email, id: 'invite-email', required: true, autocomplete: 'off', class: 'input input-bordered w-full' %>
+        <div class="modal-action">
+          <button type="button" class="btn" onclick="invite_user.close()"><%= t('.cancel') %></button>
+          <%= f.submit t('.create_invite'), class: 'btn btn-primary' %>
+        </div>
+      <% end %>
+    </div>
+  </dialog>
+<% end %>
+
 <dialog id="create_user" class="modal">
   <div class="modal-box">
-    <h2 class="text-2xl font-bold"><%= t('.create_a_new_user') %></h2>
+    <h2 class="text-2xl font-medium"><%= t('.create_a_new_user') %></h2>
     <%= form_for :user, url: settings_users_path, method: :post, data: { turbo_method: :post, turbo: false } do |f| %>
       <div class="form-control">
         <%= f.label :email do %>
@@ -116,7 +139,8 @@
         <%= f.label :password do %>
           <%= t('.password') %>
         <% end %>
-        <%= f.password_field :password, autofocus: true, autocomplete: "new-password", class: "input input-bordered", minlength: 6 %>
+        <%= f.password_field :password, autofocus: true, autocomplete: "new-password", class: "input input-bordered", minlength: Devise.password_length.min, maxlength: Devise.password_length.max, required: true, aria: { describedby: "create-user-password-hint" } %>
+        <p id="create-user-password-hint" class="text-sm text-base-content/70 mt-1"><%= t('devise.registrations.new.characters_minimum', count: Devise.password_length.min) %></p>
       </div>
       <div class="form-control mt-5">
         <%= f.submit t('.create'), class: "btn btn-primary" %>
@@ -132,7 +156,7 @@
   <% unless user == current_user %>
     <dialog id="delete_user_<%= user.id %>" class="modal">
       <div class="modal-box">
-        <h3 class="text-lg font-bold"><%= t('.delete_user') %></h3>
+        <h3 class="text-lg font-medium"><%= t('.delete_user') %></h3>
         <p class="py-4">
           <%= t('.are_you_sure_you_want_to_delete') %> <strong><%= user.email %></strong><%= t('.this_will_permanently_remove_their_account_and_all_associated_data') %>
         </p>

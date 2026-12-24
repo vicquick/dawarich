@@ -1,4 +1,4 @@
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 
 // Immich photos as a NATIVE clustered map layer (vicquick fork).
 //
@@ -11,7 +11,6 @@ export class ImmichManager {
   constructor(controller) {
     this.controller = controller
     this.map = controller.map
-    this.apiKey = controller.apiKeyValue
     this._on = false
     this._loaded = false
     this._popup = null
@@ -30,7 +29,7 @@ export class ImmichManager {
 
     let geojson = { type: "FeatureCollection", features: [] }
     try {
-      const res = await fetch(`/api/v1/immich/markers?api_key=${encodeURIComponent(this.apiKey)}`)
+      const res = await fetch(`/api/v1/immich/markers`)
       if (res.ok) geojson = await res.json()
     } catch (_) { /* noop — layer stays empty, never breaks the map */ }
     this._immichWeb = (geojson && geojson.immich_web) || ""
@@ -116,7 +115,7 @@ export class ImmichManager {
     const id = f.properties.id
     const coords = f.geometry.coordinates.slice()
     const city = f.properties.city || ""
-    const src = `/api/v1/immich/thumb/${encodeURIComponent(id)}?size=preview&api_key=${encodeURIComponent(this.apiKey)}`
+    const src = `/api/v1/immich/thumb/${encodeURIComponent(id)}?size=preview`
     // Tapping the photo opens it in Immich (full quality + metadata); fall back
     // to the preview image itself when the Immich web base is unknown.
     const href = this._immichWeb ? `${this._immichWeb}/photos/${encodeURIComponent(id)}` : src

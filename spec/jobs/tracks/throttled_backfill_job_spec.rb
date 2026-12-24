@@ -8,7 +8,7 @@ RSpec.describe Tracks::ThrottledBackfillJob, type: :job do
   let(:user) { create(:user) }
 
   before do
-    Sidekiq.redis { |redis| redis.del(described_class.redis_key(user.id)) }
+    Sidekiq.redis { |redis| redis.del(described_class.redis_key(user.id), "track_walking_repair:user:#{user.id}") }
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
   end
 
@@ -23,6 +23,12 @@ RSpec.describe Tracks::ThrottledBackfillJob, type: :job do
 
       expect { described_class.schedule(user) }.not_to \
         have_enqueued_job(described_class).twice
+    end
+
+    it 'enqueues a forced walker even while another one holds the dedup key' do
+      described_class.schedule(user)
+
+      expect { described_class.schedule(user, force: true) }.to have_enqueued_job(described_class).once
     end
   end
 
@@ -51,26 +57,36 @@ RSpec.describe Tracks::ThrottledBackfillJob, type: :job do
         expect(Tracks::TimeChunkProcessorJob).not_to have_been_enqueued.on_queue('tracks')
       end
 
-      # Chunks follow calendar days in the app time zone. A 30-day slice that
-      # spans a DST change therefore ends with a 23 h or 25 h chunk, and this
-      # example was red for 30 days after every change (e.g. 25 Oct - 24 Nov).
-      # Pin the clock to a window without a change so "day-sized" means 24 h.
-      context 'with the clock pinned to a window without a DST change' do
-        around do |example|
-          travel_to(Time.zone.local(2026, 6, 15, 12, 0, 0)) { example.run }
-        end
+      {
+        'before the spring DST switch' => '2026-03-28 12:00:00',
+        'after the spring DST switch' => '2026-03-31 12:00:00',
+        'before the autumn DST switch' => '2026-10-24 12:00:00',
+        'after the autumn DST switch' => '2026-10-27 12:00:00',
+        'on a normal day' => '2026-01-15 12:00:00'
+      }.each do |period, now|
+        context period do
+          around do |example|
+            Time.use_zone('Europe/Berlin') do
+              travel_to(Time.zone.parse(now)) { example.run }
+            end
+          end
 
-        it 'slices the walk into day-sized chunks' do
-          described_class.perform_now(user.id, nil)
+          it 'slices the walk into calendar-day chunks' do
+            slice_start = Time.zone.at(newest_point.timestamp - described_class::SLICE.to_i)
+            chunk_starts = (0..30).map { |day| slice_start + day.days }
+            last_chunk_start = chunk_starts.select { |time| time.to_i < newest_point.timestamp }.last
 
-          expect(Tracks::TimeChunkProcessorJob).to have_been_enqueued.with(
-            user.id,
-            anything,
-            hash_including(
-              start_timestamp: newest_point.timestamp - 1.day.to_i,
-              end_timestamp: newest_point.timestamp
+            described_class.perform_now(user.id, nil)
+
+            expect(Tracks::TimeChunkProcessorJob).to have_been_enqueued.with(
+              user.id,
+              anything,
+              hash_including(
+                start_timestamp: last_chunk_start.to_i,
+                end_timestamp: newest_point.timestamp
+              )
             )
-          )
+          end
         end
       end
 
@@ -95,6 +111,44 @@ RSpec.describe Tracks::ThrottledBackfillJob, type: :job do
           anything,
           hash_including(end_timestamp: ancient_point.timestamp)
         )
+      end
+    end
+
+    context 'when the walk has a floor' do
+      let!(:old_point) { create(:point, user: user, timestamp: 100.days.ago.to_i) }
+      let!(:newest_point) { create(:point, user: user, timestamp: 1.day.ago.to_i) }
+      let!(:below_floor_point) { create(:point, user: user, timestamp: 20.days.ago.to_i) }
+      let(:floor) { 10.days.ago.to_i }
+
+      it 'starts one bounded repair when two migrations have queued the same user' do
+        described_class.perform_now(user.id, nil, floor)
+        described_class.perform_now(user.id, nil, floor + 1)
+
+        expect(described_class).to have_been_enqueued.once
+      end
+
+      it 'generates no further back than the floor' do
+        described_class.perform_now(user.id, nil, floor)
+
+        expect(Tracks::TimeChunkProcessorJob).to have_been_enqueued.with(
+          user.id, anything, hash_including(end_timestamp: newest_point.timestamp)
+        )
+        expect(Tracks::TimeChunkProcessorJob).not_to have_been_enqueued.with(
+          user.id, anything, hash_including(start_timestamp: be < floor)
+        )
+      end
+
+      it 'carries the floor to the next slice' do
+        described_class.perform_now(user.id, nil, floor)
+
+        expect(described_class).to have_been_enqueued.with(user.id, floor, floor)
+      end
+
+      it 'stops once the cursor reaches the floor' do
+        described_class.perform_now(user.id, floor, floor)
+
+        expect(Tracks::TimeChunkProcessorJob).not_to have_been_enqueued
+        expect(described_class).not_to have_been_enqueued
       end
     end
 

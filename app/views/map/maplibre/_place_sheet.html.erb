@@ -4,7 +4,6 @@
      style="position:fixed; inset:0; z-index:590; background:rgba(0,0,0,.32);
             opacity:0; pointer-events:none; transition:opacity .28s ease;"></div>
 <div data-controller="place-sheet"
-     data-place-sheet-api-key-value="<%= current_user.api_key %>"
      data-place-sheet-starred-tag-id-value="5"
      data-place-sheet-tags-value="<%= current_user.tags.order(:name).map { |t| { id: t.id, name: t.name, color: t.color, icon: t.icon } }.to_json %>"
      style="position:fixed; left:0; right:0; bottom:0; z-index:600; height:34vh;

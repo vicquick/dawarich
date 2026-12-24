@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Users::OmniauthCallbacks', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:email) { 'oauth_user@example.com' }
 
   before(:all) do
@@ -27,6 +29,7 @@ RSpec.describe 'Users::OmniauthCallbacks', type: :request do
   end
 
   before do
+    User.mark_setup_complete!
     Rails.application.env_config['devise.mapping'] = Devise.mappings[:user]
   end
 
@@ -59,6 +62,31 @@ RSpec.describe 'Users::OmniauthCallbacks', type: :request do
         create(:user, email: email, provider: provider.to_s, uid: '123545')
       end
 
+      it 'permits one explicit key reveal after a fresh provider login' do
+        Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[provider]
+        get "/users/auth/#{provider}/callback"
+
+        get settings_api_key_path
+        expect(response.body).not_to include(existing_user.api_key)
+        post settings_api_key_path
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(existing_user.api_key)
+        post settings_api_key_path
+        expect(response).to have_http_status(:forbidden)
+        expect(response.body).not_to include(existing_user.api_key)
+      end
+
+      it 'expires the provider confirmation after five minutes' do
+        Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[provider]
+        get "/users/auth/#{provider}/callback"
+
+        travel 6.minutes do
+          post settings_api_key_path
+          expect(response).to have_http_status(:forbidden)
+          expect(response.body).not_to include(existing_user.api_key)
+        end
+      end
+
       it 'signs in the existing user without creating a new one' do
         expect do
           Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[provider]
@@ -66,6 +94,34 @@ RSpec.describe 'Users::OmniauthCallbacks', type: :request do
         end.not_to change(User, :count)
 
         expect(response).to redirect_to(root_path)
+      end
+    end
+
+    context 'when the linked account has 2FA turned on' do
+      let!(:existing_user) do
+        create(:user, email: email, provider: provider.to_s, uid: '123545', password: 'secret123456',
+                      otp_secret: User.generate_otp_secret, otp_required_for_login: true)
+      end
+
+      before { allow(DawarichSettings).to receive(:two_factor_available?).and_return(true) }
+
+      it 'asks for the code instead of signing in' do
+        Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[provider]
+        get "/users/auth/#{provider}/callback"
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(session[:otp_user_id]).to eq(existing_user.id)
+        expect(controller.current_user).to be_nil
+      end
+
+      it 'drops a remember-me choice left by an abandoned password sign-in' do
+        post user_session_path, params: { user: { email: email, password: 'secret123456', remember_me: '1' } }
+        expect(session[:otp_remember_me]).to be(true)
+
+        Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[provider]
+        get "/users/auth/#{provider}/callback"
+
+        expect(session[:otp_remember_me]).to be_nil
       end
     end
 
@@ -100,6 +156,20 @@ RSpec.describe 'Users::OmniauthCallbacks', type: :request do
     end
 
     include_examples 'successful OAuth authentication', :google_oauth2, 'Google'
+
+    context 'when an account with the email is pending deletion' do
+      before do
+        create(:user, email: email).mark_as_deleted!
+      end
+
+      it 'redirects to sign in with deletion guidance' do
+        Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[:google_oauth2]
+        get '/users/auth/google_oauth2/callback'
+
+        expect(response).to redirect_to(new_user_session_path)
+        expect(flash[:alert]).to include('being deleted')
+      end
+    end
   end
 
   describe 'GET /users/auth/github/callback' do
@@ -147,6 +217,20 @@ RSpec.describe 'Users::OmniauthCallbacks', type: :request do
           end.not_to change(User, :count)
 
           expect(response).to redirect_to(root_path)
+        end
+      end
+
+      context 'when the OIDC-linked user is pending deletion' do
+        before do
+          create(:user, email: email, provider: 'openid_connect', uid: '123545').mark_as_deleted!
+        end
+
+        it 'redirects with deletion guidance' do
+          Rails.application.env_config['omniauth.auth'] = OmniAuth.config.mock_auth[:openid_connect]
+          get '/users/auth/openid_connect/callback'
+
+          expect(response).to redirect_to(new_user_session_path)
+          expect(flash[:alert]).to include('being deleted')
         end
       end
 

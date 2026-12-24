@@ -23,7 +23,9 @@ class Users::OtpChallengeController < ApplicationController
       user.reset_failed_otp_attempts!
       user.remember_me = true # issue the persistent 6-month cookie after 2FA too
       sign_in(user)
-      redirect_to after_sign_in_path_for(user), notice: I18n.t('controllers.users.otp_challenge.signed_in_successfully')
+      # Set before after_sign_in_path_for, which may replace it (e.g. joining a family).
+      flash[:notice] = I18n.t('controllers.users.otp_challenge.signed_in_successfully')
+      redirect_to after_sign_in_path_for(user)
     elsif user.otp_locked?
       clear_otp_session
       alert = I18n.t('controllers.users.otp_challenge.account_temporarily_locked_due_to_too_many_failed_2fa_attempts')
@@ -49,6 +51,7 @@ class Users::OtpChallengeController < ApplicationController
   protected
 
   def after_sign_in_path_for(resource)
+    user_session['api_key_login_at'] = Time.current.to_i if resource.oauth_user?
     claim_pending_import_for(resource)
     super
   end
@@ -70,5 +73,6 @@ class Users::OtpChallengeController < ApplicationController
     session.delete(:otp_user_id)
     session.delete(:otp_challenge_at)
     session.delete(:otp_failed_attempts)
+    session.delete(:otp_remember_me)
   end
 end

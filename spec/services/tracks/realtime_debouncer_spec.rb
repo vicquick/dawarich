@@ -69,6 +69,8 @@ RSpec.describe Tracks::RealtimeDebouncer do
       let(:other_user) { create(:user) }
       let(:other_debouncer) { described_class.new(other_user.id) }
 
+      before { other_debouncer.clear }
+
       it 'schedules separate jobs for each user' do
         debouncer.trigger
         other_debouncer.trigger
@@ -98,6 +100,29 @@ RSpec.describe Tracks::RealtimeDebouncer do
       Sidekiq.redis do |redis|
         expect(redis.exists(redis_key)).to eq(0)
       end
+    end
+
+    it 'hands over the API arrivals once' do
+      debouncer.trigger(incoming_ids: [7, 8])
+
+      expect(debouncer.clear).to contain_exactly(7, 8)
+      expect(debouncer.clear).to eq([])
+    end
+
+    it 'still hands over the API arrivals when the job starts after the debounce key expired' do
+      stub_const("#{described_class}::REDIS_KEY_TTL", 1.second)
+      debouncer.trigger(incoming_ids: [7])
+      sleep 1.1
+
+      expect(debouncer.clear).to eq([7])
+    end
+  end
+
+  describe '#keep' do
+    it 'holds arrivals for the next run without scheduling a job' do
+      expect { debouncer.keep([7]) }.not_to have_enqueued_job(Tracks::RealtimeGenerationJob)
+
+      expect(debouncer.clear).to eq([7])
     end
   end
 end

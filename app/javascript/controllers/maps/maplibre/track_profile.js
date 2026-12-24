@@ -1,4 +1,4 @@
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 
 // Elevation + speed profile for a track (vicquick fork).
 //
@@ -20,7 +20,6 @@ export class TrackProfileManager {
   constructor(controller) {
     this.controller = controller
     this.map = controller.map
-    this.apiKey = controller.apiKeyValue
     this._el = null
     this._marker = null
     this._prof = null
@@ -47,7 +46,7 @@ export class TrackProfileManager {
     this._body.innerHTML = `<div class="tp__loading">Loading elevation…</div>`
     let pts = []
     try {
-      const res = await fetch(`/api/v1/tracks/${encodeURIComponent(trackId)}/points?api_key=${encodeURIComponent(this.apiKey)}`)
+      const res = await fetch(`/api/v1/tracks/${encodeURIComponent(trackId)}/points`)
       if (res.ok) pts = await res.json()
     } catch (_) { /* noop */ }
     const prof = this._build(Array.isArray(pts) ? pts : [])

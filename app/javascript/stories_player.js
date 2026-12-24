@@ -4,7 +4,7 @@
 // line draw-on, the pack-horse caravan, photo slideshow, day/night cycle,
 // grade-coloured elevation cursor and the soundtrack — all keyed off ONE
 // stitched point array from the bundle, so nothing can drift.
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 import { getMapStyle } from "maps_maplibre/utils/style_manager"
 
 const bundle = JSON.parse(document.getElementById("story-bundle").textContent)

@@ -10,9 +10,8 @@ describe 'Users API', type: :request do
     get 'Returns the current user' do
       tags 'Users'
       consumes 'application/json'
-      security [bearer_auth: []]
-      parameter name: 'Authorization', in: :header, type: :string, required: true,
-                description: 'Bearer token in the format: Bearer {api_key}'
+      produces 'application/json'
+      security [{ bearer_auth: [] }]
 
       response '200', 'user found' do
         schema type: :object,
@@ -49,6 +48,25 @@ describe 'Users API', type: :request do
                      },
                      admin: { type: :boolean }
                    }
+                 },
+                 features: {
+                   type: :object,
+                   properties: {
+                     family: { type: :boolean },
+                     family_management: {
+                       type: :boolean,
+                       description: 'The server offers the family management endpoints'
+                     },
+                     reverse_geocoding: { type: :boolean },
+                     achievements: {
+                       type: :boolean,
+                       description: 'Achievements are turned on for this user'
+                     },
+                     achievements_api: {
+                       type: :boolean,
+                       description: 'The server offers the mobile achievements endpoints'
+                     }
+                   }
                  }
                }
 
@@ -69,9 +87,7 @@ describe 'Users API', type: :request do
                   'immediately when the correct password is supplied.'
       consumes 'application/json'
       produces 'application/json'
-      security [bearer_auth: []]
-      parameter name: 'Authorization', in: :header, type: :string, required: true,
-                description: 'Bearer token in the format: Bearer {api_key}'
+      security [{ bearer_auth: [] }]
       parameter name: :payload, in: :body, required: false, schema: {
         type: :object,
         properties: {

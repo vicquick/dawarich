@@ -7,7 +7,7 @@ describe 'Mobile Settings API', type: :request do
     get 'Retrieves mobile app settings' do
       tags 'Settings'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '200', 'mobile settings found' do
         schema type: :object,
@@ -30,16 +30,25 @@ describe 'Mobile Settings API', type: :request do
                    }
                  },
                  updated_at: { type: :string, nullable: true, example: '2026-07-01T10:00:00Z' },
+                 capabilities: {
+                   type: :object,
+                   properties: {
+                     photo_library_import: {
+                       type: :object,
+                       properties: { version: { type: :integer, example: 1 } }
+                     }
+                   }
+                 },
                  status: { type: :string, example: 'success' }
                }
 
-        let(:api_key) { create(:user).api_key }
+        let(:Authorization) { "Bearer #{create(:user).api_key}" }
 
         run_test!
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
 
         run_test!
       end
@@ -65,7 +74,7 @@ describe 'Mobile Settings API', type: :request do
       tags 'Settings'
       consumes 'application/json'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
       parameter name: :settings, in: :body, schema: {
         type: :object,
         properties: {
@@ -134,14 +143,47 @@ describe 'Mobile Settings API', type: :request do
       }
 
       response '200', 'mobile settings updated' do
-        let(:api_key) { create(:user).api_key }
+        schema type: :object,
+               properties: {
+                 settings: {
+                   type: :object,
+                   properties: {
+                     tracking_mode: { type: :string, example: 'precise', enum: %w[precise significant] },
+                     tracking_visits: { type: :boolean, example: true },
+                     track_visits_independently: { type: :boolean, example: false },
+                     auto_start: { type: :boolean, example: true },
+                     distance_filter: { type: :number, example: 100 },
+                     time_filter: { type: :number, example: 10 },
+                     track_break: { type: :number, example: 30 },
+                     accuracy: { type: :number, example: 3 },
+                     show_background_location_indicator: { type: :boolean, example: true },
+                     upload_automatically: { type: :boolean, example: true },
+                     upload_all_on_tracking_stop: { type: :boolean, example: false },
+                     batch_size: { type: :number, example: 100 }
+                   }
+                 },
+                 updated_at: { type: :string, nullable: true, example: '2026-07-01T10:00:00Z' },
+                 capabilities: {
+                   type: :object,
+                   properties: {
+                     photo_library_import: {
+                       type: :object,
+                       properties: { version: { type: :integer, example: 1 } }
+                     }
+                   }
+                 },
+                 status: { type: :string, example: 'success' },
+                 message: { type: :string, example: 'Settings updated' }
+               }
+
+        let(:Authorization) { "Bearer #{create(:user).api_key}" }
         let(:settings) { { settings: { tracking_mode: 'significant', batch_size: 50 } } }
 
         run_test!
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
         let(:settings) { { settings: { tracking_mode: 'significant' } } }
 
         run_test!

@@ -43,6 +43,14 @@ export default class extends Controller {
     this.buttonTarget.setAttribute("aria-expanded", "false")
   }
 
+  openSettings() {
+    this.close()
+    const panel = document.querySelector(".map-control-panel")
+    this.application
+      .getControllerForElementAndIdentifier(panel, "map-panel")
+      ?.openTabByName("settings")
+  }
+
   // Which base is active right now (saved choice, else theme default).
   currentBase() {
     // The map itself is the authority — ask it first. Re-deriving this locally

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Write the root Dockerfile, which Coolify builds: docker/Dockerfile with this
+# fork's start script. Run it after every change to docker/Dockerfile.
+#
+#   bin/fork-dockerfile          # write it
+#   bin/fork-dockerfile --check  # fail when it is out of date
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+[ "$(tail -n 1 docker/Dockerfile)" = 'ENTRYPOINT [ "bundle", "exec" ]' ] ||
+  { echo "docker/Dockerfile no longer ends with its ENTRYPOINT" >&2; exit 1; }
+
+generate() {
+  echo '# GENERATED from docker/Dockerfile by bin/fork-dockerfile. Do not edit.'
+  sed '$d' docker/Dockerfile
+  cat <<'TAIL'
+# One image for both Coolify apps: CONTAINER_ROLE=sidekiq starts the worker,
+# anything else the web server.
+COPY --chmod=755 ./docker/app-entrypoint.sh /usr/local/bin/
+ENTRYPOINT ["app-entrypoint.sh"]
+CMD ["bin/rails", "server", "-p", "3000", "-b", "::"]
+TAIL
+}
+
+if [ "${1:-}" = --check ]; then
+  generate | diff -u Dockerfile - || { echo "run bin/fork-dockerfile" >&2; exit 1; }
+else
+  generate >Dockerfile
+fi

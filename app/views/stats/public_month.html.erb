@@ -6,7 +6,7 @@
     <div class="hero-overlay bg-opacity-60"></div>
     <div class="hero-content text-center py-8">
       <div class="max-w-lg">
-        <h1 class="text-4xl font-bold flex items-center justify-center gap-2">
+        <h1 class="text-4xl font-medium flex items-center justify-center gap-2 tracking-tight">
           <%= icon month_icon(@stat) %> <%= l(Date.new(@year, @month, 1), format: :month_year) %>
         </h1>
         <p class="pt-6 pb-2"><%= t('.monthly_digest') %></p>
@@ -14,12 +14,20 @@
     </div>
   </div>
 
-  <div class="stats shadow mx-auto mb-8 w-full">
+  <div class="stats stats-vertical lg:stats-horizontal shadow mx-auto mb-8 w-full">
     <div class="stat place-items-center text-center">
       <div class="stat-title"><%= t('.distance_traveled') %></div>
       <div class="stat-value"><%= distance_traveled(@user, @stat) %></div>
       <div class="stat-desc"><%= t('.total_distance_for_this_month') %></div>
     </div>
+
+    <% if @stat.flight_distance.positive? %>
+      <div class="stat place-items-center text-center">
+        <div class="stat-title"><%= t('.flight_distance') %></div>
+        <div class="stat-value text-info"><%= flight_distance_traveled(@user, @stat) %></div>
+        <div class="stat-desc"><%= t('.from_airtrail_included_in_distance') %></div>
+      </div>
+    <% end %>
 
     <div class="stat place-items-center text-center">
       <div class="stat-title"><%= t('.active_days') %></div>
@@ -43,7 +51,7 @@
   </div>
 
   <!-- Map Summary - Hexagon View -->
-  <div class="card bg-base-100 shadow-xl mb-8">
+  <div class="card bg-base-100 mb-8">
     <div class="card-body p-0">
       <!-- Map Controls -->
       <div class="p-4 border-b border-base-300 bg-base-50">
@@ -79,43 +87,10 @@
   </div>
 
   <!-- Daily Activity Chart -->
-  <div class="card bg-base-100 shadow-xl mb-8">
+  <div class="card bg-base-100 mb-8">
     <div class="card-body">
-      <h2 class="card-title">
-        <%= icon 'trending-up' %> <%= t('.daily_activity') %>
-        </h2>
-      <div class="w-full h-48 bg-base-200 rounded-lg p-4 relative">
-        <%= column_chart(
-            @stat.daily_distance.map { |day, distance_meters|
-              [day, Stat.convert_distance(distance_meters, 'km').round]
-            },
-            height: '200px',
-            suffix: t('units.kilometers_suffix'),
-            xtitle: t('.day'),
-            ytitle: t('.distance'),
-            colors: [
-              '#570df8', '#f000b8', '#ffea00',
-              '#00d084', '#3abff8', '#ff5724',
-              '#8e24aa', '#3949ab', '#00897b',
-              '#d81b60', '#5e35b1', '#039be5',
-              '#43a047', '#f4511e', '#6d4c41',
-              '#757575', '#546e7a', '#d32f2f'
-            ],
-            library: {
-              plugins: {
-                legend: { display: false }
-              },
-              scales: {
-                x: {
-                  grid: { color: 'rgba(0,0,0,0.1)' }
-                },
-                y: {
-                  grid: { color: 'rgba(0,0,0,0.1)' }
-                }
-              }
-            }
-          ) %>
-      </div>
+      <%= render 'stats/daily_activity_chart', stat: @stat, unit: 'km', suffix: t('units.kilometers_suffix'),
+                 chart_icon: 'trending-up', title: t('.daily_activity'), day_label: t('.day'), distance_label: t('.distance') %>
       <div class="text-sm opacity-70 text-center mt-2">
         <%= t('.peak_day') %> <%= peak_day(@stat) %> <%= t('.quietest_week') %> <%= quietest_week(@stat) %>
       </div>
@@ -123,13 +98,13 @@
   </div>
 
   <!-- Countries & Cities - General Info Only -->
-  <div class="card bg-base-100 shadow-xl mb-8">
+  <div class="card bg-base-100 mb-8">
     <div class="card-body">
       <h2 class="card-title">
         <%= icon 'earth' %> <%= t('.countries_cities') %>
       </h2>
       <div class="space-y-4">
-        <% visited_toponyms = @stat.toponyms.select { |t| t['country'].present? && t['cities']&.any? } %>
+        <% visited_toponyms = @stat.toponyms.select { |t| t['country'].present? } %>
         <% visited_toponyms.each_with_index do |country, index| %>
           <div class="space-y-2">
             <div class="flex justify-between items-center">

@@ -6,19 +6,213 @@ info:
   description: API for Dawarich, your favorite alternative to Google Timeline. Provides
     endpoints for managing location data, tracks, visits, statistics, and more.
 paths:
+  "/api/v1/achievements":
+    get:
+      summary: Read lifetime achievement collections
+      tags:
+      - Achievements
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: Lifetime overview; does not claim or celebrate unlocks
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AchievementOverview"
+        '401':
+          description: Invalid API key
+  "/api/v1/achievements/{key}":
+    parameters:
+    - name: key
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: Browse a continent or country collection
+      tags:
+      - Achievements
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - all
+          - unlocked
+          - in_progress
+          - locked
+          default: all
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      responses:
+        '200':
+          description: Filtered page with visible SVG silhouettes
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AchievementCollection"
+        '404':
+          description: Unknown or hidden collection
+        '422':
+          description: Invalid page or filter
+  "/api/v1/achievements/{key}/sharing":
+    parameters:
+    - name: key
+      in: path
+      required: true
+      schema:
+        type: string
+    patch:
+      summary: Set sharing explicitly and idempotently
+      tags:
+      - Achievements
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: Updated public sharing state
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AchievementSharingResult"
+        '422':
+          description: Enabled must be a JSON boolean
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - enabled
+              properties:
+                enabled:
+                  type: boolean
+  "/api/v1/achievements/unlocks/next":
+    post:
+      summary: Claim or resume the next unlock with a shared web and mobile lease
+      tags:
+      - Achievements
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: Structured collectible card and batch boundary
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AchievementUnlock"
+        '204':
+          description: No pending unlocks
+        '409':
+          description: Another client holds the lease; retry after 2 seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  retry_after:
+                    type: integer
+                    example: 2
+        '422':
+          description: Invalid token or batch ID
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                claim_token:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+                batch_end_id:
+                  type: integer
+                  minimum: 1
+  "/api/v1/achievements/unlocks/{id}/seen":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: integer
+        minimum: 1
+      required: true
+    post:
+      summary: Acknowledge an unlock for the authenticated account
+      tags:
+      - Achievements
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '204':
+          description: Acknowledged (including repeated acknowledgement)
+        '409':
+          description: Wrong token or account
+        '422':
+          description: Invalid ID or missing token
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - claim_token
+              properties:
+                claim_token:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+  "/api/v1/achievements/unlocks/dismiss":
+    post:
+      summary: Dismiss pending unlocks through the batch boundary
+      tags:
+      - Achievements
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '204':
+          description: Batch dismissed; later unlocks remain pending
+        '422':
+          description: Invalid batch ID
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - batch_end_id
+              properties:
+                batch_end_id:
+                  type: integer
+                  minimum: 1
   "/api/v1/areas":
     post:
       summary: Creates an area
       tags:
       - Areas
-      description: Creates a new geographic area for the authenticated user
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      deprecated: true
+      description: Deprecated compatibility adapter. Creates a canonical Place; use
+        POST /api/v1/places.
+      parameters: []
+      security:
+      - bearer_auth: []
       responses:
         '201':
           description: area created
@@ -102,14 +296,11 @@ paths:
       summary: Retrieves all areas
       tags:
       - Areas
-      description: Returns all areas belonging to the authenticated user
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      deprecated: true
+      description: Deprecated compatibility adapter backed by canonical Places; use
+        GET /api/v1/places.
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: areas found
@@ -164,13 +355,9 @@ paths:
       summary: Retrieves a specific area
       tags:
       - Areas
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      deprecated: true
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: area found
@@ -206,13 +393,10 @@ paths:
       summary: Updates an area
       tags:
       - Areas
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      deprecated: true
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: area updated
@@ -269,13 +453,9 @@ paths:
       summary: Deletes an area
       tags:
       - Areas
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      deprecated: true
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: area deleted
@@ -296,10 +476,19 @@ paths:
       summary: Sign in with Apple
       tags:
       - Auth
-      description: Exchanges an Apple `id_token` for a Dawarich API key. Creates a
-        new account on first use (returns 201) or returns the existing account (returns
-        200).
-      parameters: []
+      description: 'Exchanges an Apple `id_token` for a Dawarich API key. Creates
+        a new account on first use (returns 201) or returns the existing account (returns
+        200). A client that sends `X-Dawarich-Client-Capabilities: otp_challenge`
+        gets a `202` with a challenge token for an account with 2FA, as from `POST
+        /api/v1/auth/login`; it then calls `POST /api/v1/auth/otp_challenge`.'
+      parameters:
+      - name: X-Dawarich-Client-Capabilities
+        in: header
+        required: false
+        description: Comma-separated client capabilities; `otp_challenge` asks for
+          the 2FA challenge
+        schema:
+          type: string
       responses:
         '201':
           description: new user created
@@ -326,8 +515,54 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+        '202':
+          description: two-factor authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  two_factor_required:
+                    type: boolean
+                  challenge_token:
+                    type: string
+                  ttl:
+                    type: integer
+                    description: Seconds the challenge token stays valid
+                required:
+                - two_factor_required
+                - challenge_token
+                - ttl
         '401':
           description: apple token verification failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+        '429':
+          description: a verification email for this address was already sent within
+            the last hour
+          headers:
+            Retry-After:
+              schema:
+                type: string
+              description: Seconds until another verification email can be requested
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+        '409':
+          description: account deletion is in progress
           content:
             application/json:
               schema:
@@ -357,10 +592,19 @@ paths:
       summary: Sign in with Google
       tags:
       - Auth
-      description: Exchanges a Google `id_token` for a Dawarich API key. Creates a
-        new account on first use (returns 201) or returns the existing account (returns
-        200).
-      parameters: []
+      description: 'Exchanges a Google `id_token` for a Dawarich API key. Creates
+        a new account on first use (returns 201) or returns the existing account (returns
+        200). A client that sends `X-Dawarich-Client-Capabilities: otp_challenge`
+        gets a `202` with a challenge token for an account with 2FA, as from `POST
+        /api/v1/auth/login`; it then calls `POST /api/v1/auth/otp_challenge`.'
+      parameters:
+      - name: X-Dawarich-Client-Capabilities
+        in: header
+        required: false
+        description: Comma-separated client capabilities; `otp_challenge` asks for
+          the 2FA challenge
+        schema:
+          type: string
       responses:
         '201':
           description: new user created
@@ -387,8 +631,54 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+        '202':
+          description: two-factor authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  two_factor_required:
+                    type: boolean
+                  challenge_token:
+                    type: string
+                  ttl:
+                    type: integer
+                    description: Seconds the challenge token stays valid
+                required:
+                - two_factor_required
+                - challenge_token
+                - ttl
         '401':
           description: google token verification failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+        '429':
+          description: a verification email for this address was already sent within
+            the last hour
+          headers:
+            Retry-After:
+              schema:
+                type: string
+              description: Seconds until another verification email can be requested
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+        '409':
+          description: account deletion is in progress
           content:
             application/json:
               schema:
@@ -523,6 +813,21 @@ paths:
                   details:
                     type: object
                     additionalProperties: true
+        '403':
+          description: registration disabled on this instance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: registration_disabled
+                  message:
+                    type: string
+                required:
+                - error
+                - message
       requestBody:
         content:
           application/json:
@@ -625,13 +930,8 @@ paths:
       - Countries
       description: Returns GeoJSON FeatureCollection containing country border geometries.
         Response is cached for 1 day.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: borders found
@@ -674,14 +974,9 @@ paths:
       - Countries
       description: Returns a list of visited cities and countries based on tracked
         points within the specified date range
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        example: a1b2c3d4e5f6g7h8i9j0
-        description: Your API authentication key
-        schema:
-          type: string
       - name: start_at
         in: query
         schema:
@@ -766,6 +1061,66 @@ paths:
                   error:
                     type: string
                     example: 'Missing required parameters: start_at, end_at'
+  "/api/v1/countries/visited":
+    get:
+      summary: Returns visited countries for a history scope
+      tags:
+      - Countries
+      description: Returns unique country metadata only; location points and boundary
+        geometry are not included.
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: start_at
+        in: query
+        required: true
+        schema:
+          oneOf:
+          - type: integer
+          - type: string
+            format: date-time
+      - name: end_at
+        in: query
+        required: true
+        schema:
+          oneOf:
+          - type: integer
+          - type: string
+            format: date-time
+      - name: import_id
+        in: query
+        required: false
+        description: Optional import filter
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: visited countries found
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - countries
+                properties:
+                  countries:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - iso_a3
+                      - name
+                      properties:
+                        iso_a3:
+                          type: string
+                          example: DEU
+                        name:
+                          type: string
+                          example: Germany
+        '422':
+          description: invalid history scope
+        '401':
+          description: unauthorized
   "/api/v1/demo_data":
     get:
       summary: Checks whether demo data exists
@@ -774,13 +1129,8 @@ paths:
       description: Returns whether the authenticated user has demo data loaded. Responds
         404 on servers without demo-data support, which clients treat as the capability
         signal.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: demo data status
@@ -802,13 +1152,8 @@ paths:
       - Demo Data
       description: Seeds the demo dataset (Berlin + Prague) for the authenticated
         user. Returns 200 with status "exists" when demo data is already loaded.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '201':
           description: demo data created
@@ -833,13 +1178,8 @@ paths:
       description: Removes all demo data (points, visits, places, tags, tracks and
         the demo trip) for the authenticated user. Real user data is not touched.
         Returns status "no_demo_data" when there is nothing to remove.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: demo data removed
@@ -865,13 +1205,8 @@ paths:
       - Digests
       description: Returns all yearly digests for the authenticated user and available
         years for generation
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: digests found
@@ -915,13 +1250,9 @@ paths:
       tags:
       - Digests
       description: Queues generation of a yearly digest for the specified year
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '202':
           description: digest generation queued
@@ -962,13 +1293,9 @@ paths:
       tags:
       - Digests
       description: Returns detailed digest data for a specific year
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: distance_unit
         in: query
         required: false
@@ -1076,13 +1403,8 @@ paths:
       tags:
       - Digests
       description: Deletes the digest for the specified year
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '204':
           description: digest deleted
@@ -1090,6 +1412,402 @@ paths:
           description: digest not found
         '401':
           description: unauthorized
+  "/api/v1/families/invitations":
+    post:
+      summary: Invites someone to the current user's family by email
+      tags:
+      - Families
+      description: 'Owner only; the caller must be entitled to the family feature.
+        Sends the invitation email. Refusals carry `error` (a code) and `message`
+        (English): `owner_required` (403), `invalid_email`, `family_full`, `user_already_in_family`,
+        `invitation_already_sent` (422), `rate_limited` (429, on Dawarich Cloud after
+        10 invitations an hour); a caller in no family gets `not_in_family` (404).'
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: invitation created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invitation:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      email:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      expires_at:
+                        type: string
+                        format: date-time
+                      url:
+                        type: string
+                        description: Public invitation page, built from the request
+                          host
+                    required:
+                    - id
+                    - email
+                    - created_at
+                    - expires_at
+                    - url
+                required:
+                - invitation
+        '422':
+          description: invitation refused
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+              required:
+              - email
+  "/api/v1/families/invitations/{id}":
+    delete:
+      summary: Revokes a pending invitation
+      tags:
+      - Families
+      description: 'Owner only. Reachable while the family plan has lapsed. Refusals:
+        `owner_required` (403), `invitation_not_found` (404, also for another family''s
+        invitation).'
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '204':
+          description: invitation revoked
+        '404':
+          description: invitation not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+  "/api/v1/families/invitations/preview":
+    post:
+      summary: Describes an invitation to the person holding its token
+      tags:
+      - Families
+      description: 'The token travels in the body. Open to callers in no family and
+        in `pending_payment`. Refusals: `feature_disabled` (403), `invitation_not_found`
+        (404), `invitation_invalid` (422, expired or no longer pending).'
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: invitation preview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invitation:
+                    type: object
+                    properties:
+                      family_name:
+                        type: string
+                      invited_by_email:
+                        type: string
+                      email:
+                        type: string
+                      expires_at:
+                        type: string
+                        format: date-time
+                      plan_active:
+                        type: boolean
+                      email_matches:
+                        type: boolean
+                    required:
+                    - family_name
+                    - invited_by_email
+                    - email
+                    - expires_at
+                    - plan_active
+                    - email_matches
+                required:
+                - invitation
+        '404':
+          description: unknown token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+              required:
+              - token
+  "/api/v1/families/invitations/accept":
+    post:
+      summary: Accepts an invitation and joins its family
+      tags:
+      - Families
+      description: 'The token travels in the body. Answers with the same body as GET
+        /api/v1/families/mine. Open to callers in `pending_payment`, who become active
+        on joining a Cloud family. Refusals: `feature_disabled`, `email_mismatch`
+        (403), `invitation_not_found` (404), `invitation_invalid`, `already_in_family`,
+        `plan_inactive`, `family_full` (422).'
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: joined the family
+        '403':
+          description: invitation is for another email
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+              required:
+              - token
+  "/api/v1/families/location_requests":
+    post:
+      summary: Creates a location sharing request for a family member
+      tags:
+      - Families
+      description: Sends a request asking a family member to share their location.
+        Requires the Family plan (any plan on self-hosted) and family membership.
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: location request created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      target_user_id:
+                        type: integer
+                      expires_at:
+                        type: string
+        '404':
+          description: target not found in your family
+        '422':
+          description: target already sharing their location
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '429':
+          description: request cooldown active
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_user_id:
+                  type: integer
+                  description: ID of the family member to request location from
+              required:
+              - target_user_id
+  "/api/v1/families/location_requests/{id}/accept":
+    parameters:
+    - name: id
+      in: path
+      description: Location request ID
+      required: true
+      schema:
+        type: integer
+    post:
+      summary: Accepts a location sharing request
+      tags:
+      - Families
+      description: Accepts a pending location request and enables sharing for the
+        responder. Requires the Family plan (any plan on self-hosted) and family membership.
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: request accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  status:
+                    type: string
+        '403':
+          description: not authorized to respond to this request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: location request not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '422':
+          description: request expired or already responded to
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                duration:
+                  type: string
+                  enum:
+                  - 1h
+                  - 6h
+                  - 12h
+                  - 24h
+                  - permanent
+                  description: How long sharing stays on
+  "/api/v1/families/location_requests/{id}/decline":
+    parameters:
+    - name: id
+      in: path
+      description: Location request ID
+      required: true
+      schema:
+        type: integer
+    post:
+      summary: Declines a location sharing request
+      tags:
+      - Families
+      description: Declines a pending location request. Requires the Family plan (any
+        plan on self-hosted) and family membership.
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: request declined
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  status:
+                    type: string
+        '403':
+          description: not authorized to respond to this request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: location request not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '422':
+          description: request expired or already responded to
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
   "/api/v1/families/locations":
     get:
       summary: Retrieves family members' locations
@@ -1098,13 +1816,8 @@ paths:
       description: Returns the last known locations of all family members who have
         enabled location sharing. Requires the Family plan (any plan on self-hosted
         instances) and the user to be part of a family.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: family locations found
@@ -1154,13 +1867,9 @@ paths:
       description: Returns historical points for each family member with sharing enabled,
         between `start_at` and `end_at`. Both timestamps are required and must be
         parseable ISO 8601.
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: start_at
         in: query
         required: true
@@ -1216,6 +1925,460 @@ paths:
                     description: URL to upgrade to the Family plan
         '401':
           description: unauthorized
+  "/api/v1/families/members/{user_id}":
+    delete:
+      summary: Leaves the family, or removes a member from it
+      tags:
+      - Families
+      description: 'With the caller''s own id, the caller leaves the family. With
+        another member''s id, the owner removes that member. Reachable while the family
+        plan has lapsed. Refusals carry `error` (a code) and `message` (English):
+        `owner_required` (403), `member_not_found` (404, also for a user of another
+        family), `owner_cannot_leave` (422); a caller in no family gets `not_in_family`
+        (404).'
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '204':
+          description: member left or was removed
+        '403':
+          description: caller is not the owner
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+        '422':
+          description: the owner cannot leave
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+  "/api/v1/families/mine":
+    get:
+      summary: Retrieves the current user's family overview
+      tags:
+      - Families
+      description: 'Returns the family, all members with sharing state, the current
+        user''s sharing settings, and active location requests. Requires family membership.
+        A member whose entitlement has lapsed still gets 200, with `lapsed: true`
+        and a reduced payload carrying only the family name and the user''s role —
+        `members` and `location_requests` are omitted; a lapsed owner also gets the
+        other members (`user_id`, `email`, `email_initial`, `owner`) and `invitations`,
+        so they can still dissolve the family. `invitations` is sent to the owner
+        only. A user who is neither entitled nor in a family gets 403.'
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: family overview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lapsed:
+                    type: boolean
+                  family:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                  me:
+                    type: object
+                    properties:
+                      user_id:
+                        type: integer
+                      owner:
+                        type: boolean
+                      sharing:
+                        type: object
+                        properties:
+                          enabled:
+                            type: boolean
+                          duration:
+                            type: string
+                            nullable: true
+                          expires_at:
+                            type: string
+                            nullable: true
+                          started_at:
+                            type: string
+                            nullable: true
+                          share_history:
+                            type: boolean
+                          history_window:
+                            type: string
+                            nullable: true
+                      inherits_plan:
+                        type: boolean
+                        description: 'Cloud only: the plan comes from the family,
+                          so leaving downgrades the account'
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id:
+                          type: integer
+                        email:
+                          type: string
+                        email_initial:
+                          type: string
+                        owner:
+                          type: boolean
+                        sharing_enabled:
+                          type: boolean
+                        joined_at:
+                          type: string
+                  location_requests:
+                    type: object
+                    properties:
+                      incoming:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            requester:
+                              type: object
+                              properties:
+                                user_id:
+                                  type: integer
+                                email:
+                                  type: string
+                            suggested_duration:
+                              type: string
+                              nullable: true
+                            expires_at:
+                              type: string
+                            created_at:
+                              type: string
+                      outgoing:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            target_user_id:
+                              type: integer
+                            created_at:
+                              type: string
+                  seats:
+                    type: object
+                    properties:
+                      limit:
+                        type: integer
+                        nullable: true
+                        description: null on self-hosted
+                      members:
+                        type: integer
+                      pending:
+                        type: integer
+                  can_invite:
+                    type: boolean
+                    description: The caller is the owner and a seat is free
+                  invitations:
+                    type: array
+                    description: Pending invitations; present for the owner only (also
+                      while lapsed)
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        email:
+                          type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        expires_at:
+                          type: string
+                          format: date-time
+                        url:
+                          type: string
+        '404':
+          description: user not in a family
+        '403':
+          description: user is neither entitled nor in a family
+    post:
+      summary: Creates a family with the current user as owner
+      tags:
+      - Families
+      description: 'Creates a family. The caller must be entitled to the family feature
+        and in no family. Answers with the same body as GET. Refusals carry `error`
+        (a code) and `message` (English): `feature_disabled` and `family_plan_required`
+        (403, the latter with `upgrade_url`), `already_in_family`, `family_already_created`,
+        `invalid_name` (422).'
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: family created
+        '422':
+          description: invalid name
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 50
+              required:
+              - name
+    patch:
+      summary: Renames the current user's family
+      tags:
+      - Families
+      description: 'Renames the family. Owner only. Answers with the same body as
+        GET. Refusals: `owner_required` (403), `invalid_name` (422); a caller in no
+        family gets `not_in_family` (404).'
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: family renamed
+        '403':
+          description: caller is not the owner
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 50
+              required:
+              - name
+    delete:
+      summary: Deletes the current user's family
+      tags:
+      - Families
+      description: 'Deletes the family. Owner only, and only when the owner is its
+        last member. Reachable while the family plan has lapsed. Refusals: `owner_required`
+        (403), `family_has_members` (422); a caller in no family gets `not_in_family`
+        (404).'
+      security:
+      - bearer_auth: []
+      responses:
+        '204':
+          description: family deleted
+        '422':
+          description: other members are still in the family
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+  "/api/v1/families/sharing":
+    patch:
+      summary: Updates the current user's family location sharing
+      tags:
+      - Families
+      description: Enables or disables family location sharing for the current user,
+        with an optional expiration duration and history-sharing settings. Requires
+        the Family plan (any plan on self-hosted) and family membership.
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: sharing settings updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  enabled:
+                    type: boolean
+                  duration:
+                    type: string
+                  expires_at:
+                    type: string
+                    nullable: true
+                  expires_at_formatted:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+        '400':
+          description: enabled parameter missing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '404':
+          description: user not in a family
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: Whether to enable or disable sharing
+                duration:
+                  type: string
+                  enum:
+                  - 1h
+                  - 6h
+                  - 12h
+                  - 24h
+                  - permanent
+                  description: How long sharing stays on
+                share_history:
+                  type: boolean
+                  description: Whether to also share location history
+                history_window:
+                  type: string
+                  enum:
+                  - 24h
+                  - 7d
+                  - 30d
+                  - all
+                  description: How far back shared history goes
+              required:
+              - enabled
+  "/api/v1/geofence_events":
+    get:
+      summary: Lists geofence enter/leave events
+      tags:
+      - Geofencing
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: place_id
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: start_at
+        in: query
+        format: date
+        required: false
+        description: First day, in the user timezone
+        schema:
+          type: string
+      - name: end_at
+        in: query
+        format: date
+        required: false
+        description: Last day, in the user timezone
+        schema:
+          type: string
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: events, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    place_id:
+                      type: integer
+                      nullable: true
+                    place_name:
+                      type: string
+                    event_type:
+                      type: string
+                      enum:
+                      - enter
+                      - leave
+                    source:
+                      type: string
+                      enum:
+                      - native_app
+                      - server_inferred
+                      - owntracks_native
+                    occurred_at:
+                      type: string
+                      format: date-time
+                    latitude:
+                      type: number
+                    longitude:
+                      type: number
+                    accuracy_m:
+                      type: integer
+                      nullable: true
   "/api/v1/health":
     get:
       summary: Retrieves application status
@@ -1258,13 +2421,9 @@ paths:
       description: Calls the configured Immich instance and returns photos that lack
         location data along with candidate points from Dawarich within the configured
         time tolerance.
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: start_date
         in: query
         required: false
@@ -1310,17 +2469,15 @@ paths:
       tags:
       - Immich
       description: Pushes latitude/longitude updates for the supplied Immich asset
-        IDs back to the user's Immich instance.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+        IDs back to the user's Immich instance. Accepted updates are returned as pending;
+        background verification reports saved coordinates or actionable warnings through
+        notifications.
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
-          description: enrich completed
+          description: updates submitted
           content:
             application/json:
               schema:
@@ -1359,13 +2516,9 @@ paths:
       - Imports
       description: Returns all imports for the authenticated user, ordered by creation
         date (newest first)
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: page
         in: query
         required: false
@@ -1406,6 +2559,9 @@ paths:
                     created_at:
                       type: string
                       format: date-time
+                    partial:
+                      type: boolean
+                      description: CSV batch failure with saved points
                     points_count:
                       type: integer
                       description: Number of points imported
@@ -1430,13 +2586,9 @@ paths:
       description: Uploads a file (GPX, GeoJSON, KML, OwnTracks, etc.) and queues
         it for import processing. Source type is auto-detected from the file content.
         Processing happens asynchronously in the background.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '201':
           description: import created
@@ -1461,6 +2613,9 @@ paths:
                   created_at:
                     type: string
                     format: date-time
+                  partial:
+                    type: boolean
+                    description: CSV batch failure with saved points
                   points_count:
                     type: integer
                     description: Number of points imported
@@ -1500,13 +2655,8 @@ paths:
       - Imports
       description: Returns details of a specific import including processing status
         and point count
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: import found
@@ -1531,6 +2681,9 @@ paths:
                   created_at:
                     type: string
                     format: date-time
+                  partial:
+                    type: boolean
+                    description: CSV batch failure with saved points
                   points_count:
                     type: integer
                     description: Number of points imported
@@ -1556,13 +2709,9 @@ paths:
       - Insights
       description: Returns aggregated insights including totals, activity heatmap,
         and available years
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: year
         in: query
         required: false
@@ -1658,13 +2807,9 @@ paths:
       tags:
       - Insights
       description: Returns year-over-year comparison and travel pattern analysis
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: year
         in: query
         required: false
@@ -1744,17 +2889,13 @@ paths:
   "/api/v1/locations":
     get:
       summary: Searches for location history near coordinates
-      tags:
-      - Locations
-      description: Searches for tracked location points near the specified coordinates,
-        optionally filtered by date range
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API Key
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: lat
         in: query
         format: float
@@ -1793,6 +2934,12 @@ paths:
         description: Custom search radius in meters
         schema:
           type: integer
+      tags:
+      - Locations
+      description: Searches for tracked location points near the specified coordinates,
+        optionally filtered by date range
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: locations found
@@ -1857,13 +3004,9 @@ paths:
       - Locations
       description: Returns geocoded location suggestions based on a text search query
         (min 2 characters)
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: q
         in: query
         required: true
@@ -1917,21 +3060,17 @@ paths:
   "/api/v1/maps/hexagons":
     get:
       summary: Retrieves hexagon grid data for the map
-      tags:
-      - Maps
-      description: Returns hexagonal grid data for map visualization. Supports both
-        authenticated access and public sharing via UUID.
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
         required: false
-        description: API Key (required for authenticated access, omit when using uuid)
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: uuid
         in: query
         required: false
-        description: Sharing UUID for public access (alternative to api_key)
+        description: Sharing UUID for public access (alternative to bearer authentication)
         schema:
           type: string
       - name: start_date
@@ -1958,6 +3097,13 @@ paths:
         description: Month filter (1-12)
         schema:
           type: integer
+      tags:
+      - Maps
+      description: Returns hexagonal grid data for map visualization. Supports both
+        authenticated access and public sharing via UUID.
+      security:
+      - bearer_auth: []
+      - {}
       responses:
         '200':
           description: hexagons found
@@ -2003,17 +3149,13 @@ paths:
   "/api/v1/maps/hexagons/bounds":
     get:
       summary: Retrieves geographic bounds for hexagon data
-      tags:
-      - Maps
-      description: Returns the geographic bounding box for the user's location data
-        within the specified date range
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
         required: false
-        description: API Key (required for authenticated access)
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: uuid
         in: query
         required: false
@@ -2032,6 +3174,13 @@ paths:
         description: End date (ISO 8601 format)
         schema:
           type: string
+      tags:
+      - Maps
+      description: Returns the geographic bounding box for the user's location data
+        within the specified date range
+      security:
+      - bearer_auth: []
+      - {}
       responses:
         '200':
           description: bounds found
@@ -2075,13 +3224,9 @@ paths:
       description: Returns precalculated H3 cell ids covering the user's visited locations
         within the specified date range, used by the fog of war hexagon rendering
         mode
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: false
-        description: API Key
-        schema:
-          type: string
       - name: start_date
         in: query
         required: true
@@ -2117,18 +3262,66 @@ paths:
           description: missing or invalid dates
         '401':
           description: unauthorized
+  "/api/v1/maps/statistics":
+    get:
+      summary: Returns point count and GPS distance for an exact map period
+      tags:
+      - Maps
+      description: Own non-anomalous points within the plan window, with privacy zones
+        masked. Inclusive timestamps; offsetless times use the account timezone. Distance
+        is in meters, split by tracker, recorded track boundaries and the route time
+        threshold. Family history and manually added flights are excluded.
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: start_at
+        in: query
+        required: true
+        description: ISO 8601 time or Unix seconds
+        schema:
+          type: string
+      - name: end_at
+        in: query
+        required: true
+        description: ISO 8601 time or Unix seconds
+        schema:
+          type: string
+      - name: import_id
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - points
+                - distance_meters
+                properties:
+                  points:
+                    type: integer
+                    minimum: 0
+                  distance_meters:
+                    type: number
+                    minimum: 0
+        '400':
+          description: invalid or missing range
+        '401':
+          description: unauthorized
+        '503':
+          description: query timeout; retry with a shorter period
   "/api/v1/notes":
     get:
       summary: List notes
       tags:
       - Notes
+      security:
+      - bearer_auth: []
       parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
       - name: attachable_type
         in: query
         required: false
@@ -2147,6 +3340,64 @@ paths:
         description: Set to "true" to return only standalone notes
         schema:
           type: string
+      - name: start_at
+        in: query
+        format: date-time
+        required: false
+        description: Return notes describing a moment at or after this time
+        schema:
+          type: string
+      - name: end_at
+        in: query
+        format: date-time
+        required: false
+        description: Return notes describing a moment at or before this time
+        schema:
+          type: string
+      - name: min_lon
+        in: query
+        required: false
+        description: Bounding box west edge. All four bounds are required for the
+          box to apply
+        schema:
+          type: number
+      - name: min_lat
+        in: query
+        required: false
+        description: Bounding box south edge
+        schema:
+          type: number
+      - name: max_lon
+        in: query
+        required: false
+        description: Bounding box east edge
+        schema:
+          type: number
+      - name: max_lat
+        in: query
+        required: false
+        description: Bounding box north edge
+        schema:
+          type: number
+      - name: page
+        in: query
+        required: false
+        description: Page number. Without it the whole list is returned. With it the
+          response carries X-Current-Page and X-Total-Pages headers
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        required: false
+        description: Notes per page, 100 by default, 500 at most
+        schema:
+          type: integer
+      - name: mask_privacy_zones
+        in: query
+        required: false
+        description: Leave out notes located inside a privacy zone
+        schema:
+          type: boolean
       responses:
         '200':
           description: notes found
@@ -2199,13 +3450,9 @@ paths:
       summary: Create note
       tags:
       - Notes
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '201':
           description: note created
@@ -2289,12 +3536,8 @@ paths:
         description: Note ID
         schema:
           type: integer
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: note found
@@ -2351,12 +3594,8 @@ paths:
         description: Note ID
         schema:
           type: integer
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: note updated
@@ -2433,12 +3672,8 @@ paths:
         description: Note ID
         schema:
           type: integer
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: note deleted
@@ -2451,16 +3686,14 @@ paths:
       summary: Creates a batch of points
       tags:
       - Batches
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      parameters: []
+      security:
+      - bearer_auth: []
       responses:
         '201':
           description: Batch of points created
+        '422':
+          description: Invalid timestamp
         '401':
           description: Unauthorized
       requestBody:
@@ -2494,9 +3727,11 @@ paths:
                         type: object
                         properties:
                           timestamp:
-                            type: string
+                            oneOf:
+                            - type: string
+                            - type: integer
                             example: '2021-06-01T12:00:00Z'
-                            description: Timestamp in ISO 8601 format
+                            description: Timestamp in ISO 8601 format or Unix seconds
                           altitude:
                             type: number
                             example: 0
@@ -2606,16 +3841,45 @@ paths:
       summary: Creates a point
       tags:
       - Points
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      parameters: []
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: Point created
+          content:
+            application/json:
+              schema:
+                type: array
+                description: OwnTracks messages for family members sharing their location
+                items:
+                  type: object
+                  properties:
+                    _type:
+                      type: string
+                      description: Message type, either "card" or "location"
+                    tid:
+                      type: string
+                      description: Tracker ID identifying the family member
+                    name:
+                      type: string
+                      description: Family member name, on card messages only
+                    lat:
+                      type: number
+                      description: Latitude coordinate
+                    lon:
+                      type: number
+                      description: Longitude coordinate
+                    tst:
+                      type: number
+                      description: Timestamp in Unix epoch time
+                    batt:
+                      type: number
+                      description: Device battery level (percentage)
+                    bs:
+                      type: number
+                      description: Battery status (0=unknown, 1=unplugged, 2=charging,
+                        3=full)
         '401':
           description: Unauthorized
       requestBody:
@@ -2735,17 +3999,13 @@ paths:
   "/api/v1/photos":
     get:
       summary: Lists photos
-      tags:
-      - Photos
-      description: Returns photos from connected photo services (Immich, PhotoPrism)
-        within a date range
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API Key
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: start_date
         in: query
         required: true
@@ -2758,6 +4018,12 @@ paths:
         description: End date in ISO8601 format, e.g. 2024-01-02
         schema:
           type: string
+      tags:
+      - Photos
+      description: Returns photos from connected photo services (Immich, PhotoPrism)
+        within a date range
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: photos found
@@ -2838,18 +4104,14 @@ paths:
         description: Photo ID from the source service
         schema:
           type: string
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: source
         in: query
         required: true
         description: Photo source (immich or photoprism)
         schema:
           type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: photo found
@@ -2873,15 +4135,13 @@ paths:
   "/api/v1/places":
     get:
       summary: Retrieves all places for the authenticated user
-      tags:
-      - Places
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API key for authentication
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: tag_ids
         in: query
         items:
@@ -2897,12 +4157,19 @@ paths:
         - all
         - manual
         - confirmed
+        - unconfirmed
         - tagged
-        description: "Visibility filter. Defaults to manual + confirmed-visit + tagged
-          places. Use \"all\" for every place (including suggested-only), or \"manual\"/\"confirmed\"/\"tagged\".:\n
-          * `all` \n * `manual` \n * `confirmed` \n * `tagged` \n "
+        - archived
+        description: "Visibility filter. Defaults to non-archived user-owned/confirmed
+          Places. Use \"all\" for every Place, \"archived\" for retired Places, or
+          \"unconfirmed\" for machine-owned suggestions.:\n * `all` \n * `manual`
+          \n * `confirmed` \n * `unconfirmed` \n * `tagged` \n * `archived` \n "
         schema:
           type: string
+      tags:
+      - Places
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: places found
@@ -2925,6 +4192,16 @@ paths:
                       format: float
                     source:
                       type: string
+                    visit_radius:
+                      type: integer
+                      minimum: 1
+                      default: 50
+                    archived:
+                      type: boolean
+                      description: Retired from attribution and geofence monitoring
+                    geofence:
+                      type: boolean
+                      description: Report enter and leave events for this place
                     icon:
                       type: string
                       nullable: true
@@ -2954,19 +4231,16 @@ paths:
                   - name
                   - latitude
                   - longitude
+                  - archived
         '401':
           description: unauthorized
     post:
       summary: Creates a place
       tags:
       - Places
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API key for authentication
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '201':
           description: place created
@@ -2987,6 +4261,16 @@ paths:
                     format: float
                   source:
                     type: string
+                  visit_radius:
+                    type: integer
+                    minimum: 1
+                    default: 50
+                  archived:
+                    type: boolean
+                    description: Retired from attribution and geofence monitoring
+                  geofence:
+                    type: boolean
+                    description: Report enter and leave events for this place
                   icon:
                     type: string
                     nullable: true
@@ -3020,6 +4304,16 @@ paths:
                   format: float
                 source:
                   type: string
+                visit_radius:
+                  type: integer
+                  minimum: 1
+                  default: 50
+                archived:
+                  type: boolean
+                  description: Retired from attribution and geofence monitoring
+                geofence:
+                  type: boolean
+                  description: Report enter and leave events for this place
                 tag_ids:
                   type: array
                   items:
@@ -3033,13 +4327,9 @@ paths:
       summary: Searches for nearby places using Photon geocoding API
       tags:
       - Places
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API key for authentication
-        schema:
-          type: string
       - name: latitude
         in: query
         format: float
@@ -3107,13 +4397,8 @@ paths:
       summary: Retrieves a specific place
       tags:
       - Places
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API key for authentication
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: place found
@@ -3134,6 +4419,16 @@ paths:
                     format: float
                   source:
                     type: string
+                  visit_radius:
+                    type: integer
+                    minimum: 1
+                    default: 50
+                  archived:
+                    type: boolean
+                    description: Retired from attribution and geofence monitoring
+                  geofence:
+                    type: boolean
+                    description: Report enter and leave events for this place
                   icon:
                     type: string
                     nullable: true
@@ -3155,13 +4450,9 @@ paths:
       summary: Updates a place
       tags:
       - Places
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API key for authentication
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: place updated
@@ -3180,6 +4471,11 @@ paths:
                   longitude:
                     type: number
                     format: float
+                  archived:
+                    type: boolean
+                  visit_radius:
+                    type: integer
+                    minimum: 1
                   tags:
                     type: array
         '404':
@@ -3202,6 +4498,11 @@ paths:
                 longitude:
                   type: number
                   format: float
+                archived:
+                  type: boolean
+                visit_radius:
+                  type: integer
+                  minimum: 1
                 tag_ids:
                   type: array
                   items:
@@ -3210,13 +4511,8 @@ paths:
       summary: Deletes a place
       tags:
       - Places
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API key for authentication
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '204':
           description: place deleted
@@ -3232,13 +4528,8 @@ paths:
       description: Returns the user's plan (`pro` or `lite`), subscription status,
         and per-feature flags. On self-hosted, every user is treated as pro and all
         features return true.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: plan returned
@@ -3289,18 +4580,117 @@ paths:
                         description: null for Pro, `12_months` for Lite
         '401':
           description: unauthorized
+  "/api/v1/points/{point_id}/position":
+    parameters:
+    - name: point_id
+      in: path
+      required: true
+      description: Point ID
+      schema:
+        type: integer
+    patch:
+      summary: Moves a point and synchronously recalculates its track
+      tags:
+      - Points
+      description: Atomically moves one point and returns the canonical point, track,
+        segments, and revisions.
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: point moved and track recalculated
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - point
+                - track
+                - revision
+                - visited_countries
+                properties:
+                  point:
+                    type: object
+                  track:
+                    type: object
+                    nullable: true
+                    description: Canonical GeoJSON Track feature
+                  revision:
+                    type: object
+                    properties:
+                      point:
+                        type: integer
+                      track:
+                        type: integer
+                        nullable: true
+                  visited_countries:
+                    type: object
+                    nullable: true
+                    properties:
+                      iso_a3:
+                        type: array
+                        items:
+                          type: string
+        '409':
+          description: stale edit; canonical state returned
+        '422':
+          description: invalid coordinates, history scope, or recalculation timeout
+        '401':
+          description: unauthorized
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - point
+              - history_scope
+              properties:
+                point:
+                  type: object
+                  required:
+                  - latitude
+                  - longitude
+                  - revision
+                  properties:
+                    latitude:
+                      type: number
+                      format: double
+                    longitude:
+                      type: number
+                      format: double
+                    revision:
+                      type: integer
+                track_revision:
+                  type: integer
+                  nullable: true
+                history_scope:
+                  type: object
+                  required:
+                  - start_at
+                  - end_at
+                  properties:
+                    start_at:
+                      oneOf:
+                      - type: integer
+                      - type: string
+                        format: date-time
+                    end_at:
+                      oneOf:
+                      - type: integer
+                      - type: string
+                        format: date-time
+                    import_id:
+                      type: integer
+                      nullable: true
   "/api/v1/points/tracked_months":
     get:
       summary: Returns list of tracked years and months
       tags:
       - Points
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: years and months found
@@ -3339,20 +4729,74 @@ paths:
                   - Dec
         '401':
           description: unauthorized
+  "/api/v1/points/transitions":
+    post:
+      summary: Reports a geofence enter or leave detected on the device
+      tags:
+      - Geofencing
+      description: Records an enter or leave of a notifying place reported by the
+        mobile app and delivers it to the user's webhooks. Transitions older than
+        24 hours or more than 5 minutes in the future are rejected.
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: transition recorded
+        '204':
+          description: place does not belong to the user or does not notify
+        '422':
+          description: invalid transition
+        '401':
+          description: unauthorized
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - place_id
+              - event_type
+              - occurred_at
+              - lonlat
+              properties:
+                place_id:
+                  type: integer
+                event_type:
+                  type: string
+                  enum:
+                  - enter
+                  - leave
+                occurred_at:
+                  type: string
+                  format: date-time
+                lonlat:
+                  type: array
+                  items:
+                    type: number
+                  minItems: 2
+                  maxItems: 2
+                  description: "[longitude, latitude]"
+                accuracy_m:
+                  type: integer
+                  nullable: true
+                device_id:
+                  type: string
+                  nullable: true
+                  maxLength: 255
+                metadata:
+                  type: object
+                  description: Flat object of up to 20 scalar values
   "/api/v1/points":
     get:
       summary: Retrieves all points
-      tags:
-      - Points
-      description: Returns paginated location points for the authenticated user, optionally
-        filtered by date range
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API Key
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: start_at
         in: query
         description: Start date (i.e. 2024-02-03T13:00:03Z or 2024-02-03)
@@ -3361,6 +4805,13 @@ paths:
       - name: end_at
         in: query
         description: End date (i.e. 2024-02-03T13:00:03Z or 2024-02-03)
+        schema:
+          type: string
+      - name: cursor
+        in: query
+        required: false
+        description: Use start, then X-Next-Cursor without page. Retry on 400 for
+          history or filter changes.
         schema:
           type: string
       - name: page
@@ -3381,10 +4832,21 @@ paths:
         description: Order of points, valid values are `asc` or `desc`
         schema:
           type: string
+      tags:
+      - Points
+      description: Returns paginated location points for the authenticated user, optionally
+        filtered by date range
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: points found
           headers:
+            X-Next-Cursor:
+              schema:
+                type: string
+              required: false
+              description: Continuation token when another cursor page exists
             X-Current-Page:
               schema:
                 type: integer
@@ -3523,16 +4985,14 @@ paths:
       summary: Creates a batch of points
       tags:
       - Points
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      parameters: []
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: Batch of points being processed
+        '422':
+          description: Invalid timestamp
         '401':
           description: Unauthorized
       requestBody:
@@ -3568,9 +5028,11 @@ paths:
                         type: object
                         properties:
                           timestamp:
-                            type: string
+                            oneOf:
+                            - type: string
+                            - type: integer
                             example: '2025-01-17T21:03:01Z'
-                            description: the timestamp of the point
+                            description: Timestamp in ISO 8601 format or Unix seconds
                           horizontal_accuracy:
                             type: number
                             example: 5
@@ -3645,13 +5107,9 @@ paths:
       tags:
       - Points
       description: Updates the latitude and/or longitude of a point
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: point updated
@@ -3678,13 +5136,8 @@ paths:
       summary: Deletes a point
       tags:
       - Points
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: point deleted
@@ -3704,13 +5157,9 @@ paths:
       tags:
       - Points
       description: Deletes multiple points by their IDs
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: points deleted
@@ -3742,6 +5191,39 @@ paths:
                   description: Array of point IDs to delete
               required:
               - point_ids
+  "/api/v1/points/{id}/mark_valid":
+    patch:
+      summary: Marks a point flagged as an anomaly as correct
+      tags:
+      - Points
+      description: Clears the anomaly flag and keeps the anomaly filter from flagging
+        the point again, including after re-evaluating past data. The point rejoins
+        a neighbouring track when one is close.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Point ID
+        schema:
+          type: integer
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: point marked as correct
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  anomaly:
+                    type: boolean
+        '404':
+          description: point not found
+        '401':
+          description: unauthorized
   "/api/v1/points/reapply_anomaly_filter":
     post:
       summary: Re-evaluates anomaly flags for all of the user's points
@@ -3750,13 +5232,8 @@ paths:
       description: Clears existing anomaly flags and re-runs the anomaly detection
         pipeline against every point belonging to the user. A per-user lock prevents
         concurrent runs.
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '202':
           description: re-evaluation queued
@@ -3786,13 +5263,9 @@ paths:
       description: Enqueues `Users::RecalculateDataJob`, which regenerates tracks,
         stats, visits, and digests in the background. Optionally scoped to a single
         year. A per-user lock prevents concurrent recalculations.
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: year
         in: query
         required: false
@@ -3836,13 +5309,9 @@ paths:
       - Residency
       description: Computes per-country day counts and consecutive-day periods for
         the requested year. Pro-only on Cloud; available to all self-hosted users.
+      security:
+      - bearer_auth: []
       parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
       - name: year
         in: query
         required: false
@@ -3910,13 +5379,8 @@ paths:
       summary: Retrieves mobile app settings
       tags:
       - Settings
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: mobile settings found
@@ -3971,6 +5435,15 @@ paths:
                     type: string
                     nullable: true
                     example: '2026-07-01T10:00:00Z'
+                  capabilities:
+                    type: object
+                    properties:
+                      photo_library_import:
+                        type: object
+                        properties:
+                          version:
+                            type: integer
+                            example: 1
                   status:
                     type: string
                     example: success
@@ -3980,16 +5453,78 @@ paths:
       summary: Updates mobile app settings
       tags:
       - Settings
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: mobile settings updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: object
+                    properties:
+                      tracking_mode:
+                        type: string
+                        example: precise
+                        enum:
+                        - precise
+                        - significant
+                      tracking_visits:
+                        type: boolean
+                        example: true
+                      track_visits_independently:
+                        type: boolean
+                        example: false
+                      auto_start:
+                        type: boolean
+                        example: true
+                      distance_filter:
+                        type: number
+                        example: 100
+                      time_filter:
+                        type: number
+                        example: 10
+                      track_break:
+                        type: number
+                        example: 30
+                      accuracy:
+                        type: number
+                        example: 3
+                      show_background_location_indicator:
+                        type: boolean
+                        example: true
+                      upload_automatically:
+                        type: boolean
+                        example: true
+                      upload_all_on_tracking_stop:
+                        type: boolean
+                        example: false
+                      batch_size:
+                        type: number
+                        example: 100
+                  updated_at:
+                    type: string
+                    nullable: true
+                    example: '2026-07-01T10:00:00Z'
+                  capabilities:
+                    type: object
+                    properties:
+                      photo_library_import:
+                        type: object
+                        properties:
+                          version:
+                            type: integer
+                            example: 1
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Settings updated
         '401':
           description: unauthorized
       requestBody:
@@ -4072,13 +5607,9 @@ paths:
       summary: Updates user settings
       tags:
       - Settings
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      parameters: []
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: settings updated
@@ -4154,6 +5685,33 @@ paths:
                   type: number
                   example: 100
                   description: Fog of war threshold value
+                date_format:
+                  type: string
+                  enum:
+                  - auto
+                  - dd.mm.yyyy
+                  - dd/mm/yyyy
+                  - mm/dd/yyyy
+                  - yyyy-mm-dd
+                  example: dd.mm.yyyy
+                  description: How full dates are displayed; auto follows the interface
+                    language
+                time_format:
+                  type: string
+                  enum:
+                  - auto
+                  - 12h
+                  - 24h
+                  example: 24h
+                  description: How times are displayed; auto follows the interface
+                    language
+                first_day_of_week:
+                  type: string
+                  enum:
+                  - monday
+                  - sunday
+                  example: monday
+                  description: First day of the week in calendars and weekday charts
                 maps:
                   type: object
                   properties:
@@ -4185,19 +5743,17 @@ paths:
                     photoprism_api_key: your-photoprism-api-key
                     speed_color_scale: viridis
                     fog_of_war_threshold: 100
+                    date_format: dd.mm.yyyy
+                    time_format: 24h
+                    first_day_of_week: monday
                     maps:
                       distance_unit: km
     get:
       summary: Retrieves user settings
       tags:
       - Settings
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: settings found
@@ -4209,22 +5765,6 @@ paths:
                   settings:
                     type: object
                     properties:
-                      route_opacity:
-                        type: number
-                        example: 60
-                        description: Route opacity percentage (0-100)
-                      meters_between_routes:
-                        oneOf:
-                        - type: number
-                        - type: string
-                        example: 500
-                        description: Minimum distance between routes in meters
-                      minutes_between_routes:
-                        oneOf:
-                        - type: number
-                        - type: string
-                        example: 30
-                        description: Minimum time between routes in minutes
                       fog_of_war_meters:
                         oneOf:
                         - type: number
@@ -4247,15 +5787,10 @@ paths:
                         type: string
                         example: OpenStreetMap
                         description: Preferred map layer/tile provider
-                      speed_colored_routes:
-                        type: boolean
-                        example: false
-                        description: Whether to color routes based on speed
-                      points_rendering_mode:
+                      track_color:
                         type: string
-                        example: raw
-                        description: How to render points on the map (raw, heatmap,
-                          etc.)
+                        example: "#6366F1"
+                        description: Color used for tile-rendered tracks
                       live_map_enabled:
                         type: boolean
                         example: true
@@ -4265,31 +5800,37 @@ paths:
                         - type: string
                         - type: 'null'
                         example: https://immich.example.com
-                        description: Immich server URL for photo integration
-                      immich_api_key:
-                        oneOf:
-                        - type: string
-                        - type: 'null'
-                        example: your-immich-api-key
-                        description: API key for Immich photo service
+                        description: Immich server URL, returned without any user:password@
+                          part
+                      immich_configured:
+                        type: boolean
+                        example: true
+                        description: Whether an Immich URL and API key are both stored.
+                          The key is never returned.
                       photoprism_url:
                         oneOf:
                         - type: string
                         - type: 'null'
                         example: https://photoprism.example.com
-                        description: PhotoPrism server URL for photo integration
-                      photoprism_api_key:
+                        description: PhotoPrism server URL, returned without any user:password@
+                          part
+                      photoprism_configured:
+                        type: boolean
+                        example: false
+                        description: Whether a PhotoPrism URL and API key are both
+                          stored. The key is never returned.
+                      airtrail_url:
                         oneOf:
                         - type: string
                         - type: 'null'
-                        example: your-photoprism-api-key
-                        description: API key for PhotoPrism photo service
-                      speed_color_scale:
-                        oneOf:
-                        - type: string
-                        - type: 'null'
-                        example: viridis
-                        description: Color scale for speed-colored routes
+                        example: https://airtrail.example.com
+                        description: AirTrail server URL, returned without any user:password@
+                          part
+                      airtrail_configured:
+                        type: boolean
+                        example: false
+                        description: Whether an AirTrail URL and API key are both
+                          stored. The key is never returned.
                       fog_of_war_threshold:
                         oneOf:
                         - type: number
@@ -4297,6 +5838,34 @@ paths:
                         - type: 'null'
                         example: 100
                         description: Fog of war threshold value
+                      date_format:
+                        type: string
+                        enum:
+                        - auto
+                        - dd.mm.yyyy
+                        - dd/mm/yyyy
+                        - mm/dd/yyyy
+                        - yyyy-mm-dd
+                        example: auto
+                        description: How full dates are displayed; auto follows the
+                          interface language
+                      time_format:
+                        type: string
+                        enum:
+                        - auto
+                        - 12h
+                        - 24h
+                        example: auto
+                        description: How times are displayed; auto follows the interface
+                          language
+                      first_day_of_week:
+                        type: string
+                        enum:
+                        - monday
+                        - sunday
+                        example: monday
+                        description: First day of the week in calendars and weekday
+                          charts
         '401':
           description: unauthorized
   "/api/v1/settings/transportation_recalculation_status":
@@ -4306,13 +5875,8 @@ paths:
       - Settings
       description: Returns the current status of transportation mode recalculation
         for all tracks
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: status found
@@ -4347,6 +5911,43 @@ paths:
                     description: Error message if recalculation failed
         '401':
           description: unauthorized
+  "/api/v1/settings/appearance":
+    delete:
+      summary: Resets map appearance settings to their defaults
+      tags:
+      - Settings
+      description: Deletes the stored map look settings (style, tiles, colours, layers,
+        globe, fog drawing, POI filters) so they fall back to the defaults of a fresh
+        account. Pass keys[] to reset only some of them. Data rules such as transportation
+        modes are not touched.
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: keys[]
+        in: query
+        items:
+          type: string
+        required: false
+        description: Appearance settings to reset; defaults to all of them
+        schema:
+          type: array
+      responses:
+        '200':
+          description: appearance reset
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: object
+                    description: Effective settings after the reset
+                  status:
+                    type: string
+        '422':
+          description: unknown appearance setting
+        '401':
+          description: unauthorized
   "/api/v1/stats":
     get:
       summary: Retrieves all stats
@@ -4354,13 +5955,8 @@ paths:
       - Stats
       description: Returns aggregated statistics including total distance, points
         tracked, countries and cities visited, with yearly breakdowns
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: stats found
@@ -4492,13 +6088,8 @@ paths:
       - Tags
       description: Returns all tags configured as privacy zones, including their associated
         places
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: privacy zones found
@@ -4545,22 +6136,41 @@ paths:
                           longitude:
                             type: number
                             description: Longitude coordinate
+                          masked_area:
+                            type: object
+                            nullable: true
+                            description: Circle the map hides around this place. It
+                              is larger than the radius and shifted off the place,
+                              so the place cannot be found from where the map stops,
+                              and it always covers the full radius around the place.
+                            properties:
+                              latitude:
+                                type: number
+                              longitude:
+                                type: number
+                              radius_meters:
+                                type: integer
+                            required:
+                            - latitude
+                            - longitude
+                            - radius_meters
+                        required:
+                        - id
+                        - latitude
+                        - longitude
+                        - masked_area
         '401':
           description: unauthorized
   "/api/v1/timeline":
     get:
       summary: Retrieves timeline data for a date range
-      tags:
-      - Timeline
-      description: Returns day-by-day timeline data including visits, tracks, and
-        photos for the authenticated user. Maximum date range is 31 days.
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API Key
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: start_at
         in: query
         required: true
@@ -4579,6 +6189,15 @@ paths:
         description: 'Distance unit: km or mi (defaults to user setting)'
         schema:
           type: string
+      tags:
+      - Timeline
+      description: 'Returns day-by-day timeline data including visits, tracks, and
+        photos for the authenticated user. Maximum date range is 31 days. Each visit
+        and journey entry carries local_timezone: the IANA time zone of the visit
+        location or of the journey start (null when unknown), for showing its times
+        as local time there.'
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: timeline data found
@@ -4601,18 +6220,16 @@ paths:
       summary: Creates a point
       tags:
       - Points
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      parameters: []
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: Point created
         '401':
           description: Unauthorized
+        '422':
+          description: Point rejected
       requestBody:
         content:
           application/json:
@@ -4711,17 +6328,13 @@ paths:
         type: integer
     get:
       summary: Retrieves points for a track
-      tags:
-      - Tracks
-      description: Returns location points belonging to a specific track, ordered
-        by timestamp ascending
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API Key
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: page
         in: query
         required: false
@@ -4734,6 +6347,12 @@ paths:
         description: Items per page (max 1000)
         schema:
           type: integer
+      tags:
+      - Tracks
+      description: Returns location points belonging to a specific track, ordered
+        by timestamp ascending
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: points found
@@ -4770,20 +6389,391 @@ paths:
           description: track not found
         '401':
           description: unauthorized
+  "/api/v1/tracks/{track_id}/segments":
+    get:
+      summary: Lists a track's transportation-mode segments
+      tags:
+      - Tracks
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: track_id
+        in: path
+        required: true
+        description: Track ID
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: segments found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  track_id:
+                    type: integer
+                  dominant_mode:
+                    type: string
+                    nullable: true
+                  enabled_modes:
+                    type: array
+                    items:
+                      type: string
+                    description: Transportation modes enabled in the user's settings;
+                      the only valid override values
+                  segments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        track_id:
+                          type: integer
+                        transportation_mode:
+                          type: string
+                          example: cycling
+                        start_at:
+                          type: string
+                          format: datetime
+                          nullable: true
+                        end_at:
+                          type: string
+                          format: datetime
+                          nullable: true
+                        start_index:
+                          type: integer
+                          nullable: true
+                        end_index:
+                          type: integer
+                          nullable: true
+                        distance:
+                          type: integer
+                          nullable: true
+                          description: Meters
+                        duration:
+                          type: integer
+                          nullable: true
+                          description: Seconds
+                        avg_speed:
+                          type: number
+                          nullable: true
+                          description: km/h
+                        max_speed:
+                          type: number
+                          nullable: true
+                          description: km/h
+                        confidence:
+                          type: string
+                          nullable: true
+                          enum:
+                          -
+                          - low
+                          - medium
+                          - high
+                        confidence_score:
+                          type: number
+                          nullable: true
+                        source:
+                          type: string
+                          nullable: true
+                          example: inferred
+                        corrected_at:
+                          type: string
+                          format: datetime
+                          nullable: true
+                        manually_corrected:
+                          type: boolean
+                      required:
+                      - id
+                      - track_id
+                      - transportation_mode
+                      - source
+                      - corrected_at
+                      - manually_corrected
+                required:
+                - track_id
+                - dominant_mode
+                - enabled_modes
+                - segments
+        '404':
+          description: track not found, or outside the 12-month data window of the
+            Dawarich Cloud Lite plan
+        '401':
+          description: unauthorized
+  "/api/v1/tracks/{track_id}/segments/{id}":
+    patch:
+      summary: Corrects a segment's transportation mode or resets it to auto-detection
+      tags:
+      - Tracks
+      description: 'Send `transportation_mode` to override the detected mode, or `reset:
+        true` to drop the correction and re-run detection for the whole track (the
+        segment list is replaced and `segment` is null). Sending both returns 400
+        `conflicting_parameters`.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: track_id
+        in: path
+        required: true
+        description: Track ID
+        schema:
+          type: integer
+      - name: id
+        in: path
+        required: true
+        description: Segment ID
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: segment updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  track_id:
+                    type: integer
+                  dominant_mode:
+                    type: string
+                    nullable: true
+                  enabled_modes:
+                    type: array
+                    items:
+                      type: string
+                    description: Transportation modes enabled in the user's settings;
+                      the only valid override values
+                  segments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        track_id:
+                          type: integer
+                        transportation_mode:
+                          type: string
+                          example: cycling
+                        start_at:
+                          type: string
+                          format: datetime
+                          nullable: true
+                        end_at:
+                          type: string
+                          format: datetime
+                          nullable: true
+                        start_index:
+                          type: integer
+                          nullable: true
+                        end_index:
+                          type: integer
+                          nullable: true
+                        distance:
+                          type: integer
+                          nullable: true
+                          description: Meters
+                        duration:
+                          type: integer
+                          nullable: true
+                          description: Seconds
+                        avg_speed:
+                          type: number
+                          nullable: true
+                          description: km/h
+                        max_speed:
+                          type: number
+                          nullable: true
+                          description: km/h
+                        confidence:
+                          type: string
+                          nullable: true
+                          enum:
+                          -
+                          - low
+                          - medium
+                          - high
+                        confidence_score:
+                          type: number
+                          nullable: true
+                        source:
+                          type: string
+                          nullable: true
+                          example: inferred
+                        corrected_at:
+                          type: string
+                          format: datetime
+                          nullable: true
+                        manually_corrected:
+                          type: boolean
+                      required:
+                      - id
+                      - track_id
+                      - transportation_mode
+                      - source
+                      - corrected_at
+                      - manually_corrected
+                  segment:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      track_id:
+                        type: integer
+                      transportation_mode:
+                        type: string
+                        example: cycling
+                      start_at:
+                        type: string
+                        format: datetime
+                        nullable: true
+                      end_at:
+                        type: string
+                        format: datetime
+                        nullable: true
+                      start_index:
+                        type: integer
+                        nullable: true
+                      end_index:
+                        type: integer
+                        nullable: true
+                      distance:
+                        type: integer
+                        nullable: true
+                        description: Meters
+                      duration:
+                        type: integer
+                        nullable: true
+                        description: Seconds
+                      avg_speed:
+                        type: number
+                        nullable: true
+                        description: km/h
+                      max_speed:
+                        type: number
+                        nullable: true
+                        description: km/h
+                      confidence:
+                        type: string
+                        nullable: true
+                        enum:
+                        -
+                        - low
+                        - medium
+                        - high
+                      confidence_score:
+                        type: number
+                        nullable: true
+                      source:
+                        type: string
+                        nullable: true
+                        example: inferred
+                      corrected_at:
+                        type: string
+                        format: datetime
+                        nullable: true
+                      manually_corrected:
+                        type: boolean
+                    required:
+                    - id
+                    - track_id
+                    - transportation_mode
+                    - source
+                    - corrected_at
+                    - manually_corrected
+                    nullable: true
+                required:
+                - track_id
+                - dominant_mode
+                - enabled_modes
+                - segments
+                - segment
+        '400':
+          description: 'missing_parameter: neither transportation_mode nor reset given;
+            conflicting_parameters: both given'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                    - missing_parameter
+                    - conflicting_parameters
+                  message:
+                    type: string
+                required:
+                - error
+                - message
+        '422':
+          description: mode not enabled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                    - mode_not_enabled
+                    - reprocess_failed
+                    - update_failed
+                  message:
+                    type: string
+                  enabled_modes:
+                    type: array
+                    items:
+                      type: string
+                required:
+                - error
+                - message
+        '404':
+          description: segment not found
+        '401':
+          description: unauthorized
+        '403':
+          description: 'write_api_restricted: the user is on the Lite plan of Dawarich
+            Cloud'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: write_api_restricted
+                  message:
+                    type: string
+                  upgrade_url:
+                    type: string
+                required:
+                - error
+                - message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                transportation_mode:
+                  type: string
+                  example: driving
+                reset:
+                  type: boolean
+                  example: false
   "/api/v1/tracks":
     get:
       summary: Retrieves tracks as GeoJSON
-      tags:
-      - Tracks
-      description: Returns paginated tracks as a GeoJSON FeatureCollection with LineString
-        geometries
       parameters:
-      - name: api_key
+      - name: mask_privacy_zones
         in: query
-        required: true
-        description: API Key
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: start_at
         in: query
         required: false
@@ -4808,6 +6798,12 @@ paths:
         description: Items per page
         schema:
           type: integer
+      tags:
+      - Tracks
+      description: Returns paginated tracks as a GeoJSON FeatureCollection with LineString
+        geometries
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: tracks found
@@ -4887,17 +6883,19 @@ paths:
         type: integer
     get:
       summary: Retrieves a single track as GeoJSON
+      parameters:
+      - name: mask_privacy_zones
+        in: query
+        required: false
+        description: Leave out data inside the user's privacy zones
+        schema:
+          type: boolean
       tags:
       - Tracks
       description: Returns a single track as a GeoJSON FeatureCollection, including
         track segment details
-      parameters:
-      - name: api_key
-        in: query
-        required: true
-        description: API Key
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: track found
@@ -4915,6 +6913,345 @@ paths:
                       type: object
         '404':
           description: track not found
+        '401':
+          description: unauthorized
+  "/api/v1/trips":
+    get:
+      summary: List trips
+      tags:
+      - Trips
+      security:
+      - bearer_auth: []
+      parameters:
+      - name: start_at
+        in: query
+        format: datetime
+        required: false
+        description: Only trips ending at or after this time
+        schema:
+          type: string
+      - name: end_at
+        in: query
+        format: datetime
+        required: false
+        description: Only trips starting at or before this time
+        schema:
+          type: string
+      - name: page
+        in: query
+        required: false
+        description: Page number; omit to return all trips
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        required: false
+        description: Trips per page (default 25, max 100)
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: trips found
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    name:
+                      type: string
+                    description:
+                      type: string
+                      nullable: true
+                      description: Plain-text description
+                    description_html:
+                      type: string
+                      nullable: true
+                      description: Rich-text description as HTML
+                    started_at:
+                      type: string
+                      format: datetime
+                    ended_at:
+                      type: string
+                      format: datetime
+                    distance_meters:
+                      type: integer
+                      nullable: true
+                      description: Calculated in the background after save
+                    visited_countries:
+                      type: array
+                      items:
+                        type: string
+                    created_at:
+                      type: string
+                      format: datetime
+                    updated_at:
+                      type: string
+                      format: datetime
+                  required:
+                  - id
+                  - name
+                  - started_at
+                  - ended_at
+        '422':
+          description: invalid date filter
+        '401':
+          description: unauthorized
+    post:
+      summary: Create trip
+      tags:
+      - Trips
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: trip created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  description:
+                    type: string
+                    nullable: true
+                    description: Plain-text description
+                  description_html:
+                    type: string
+                    nullable: true
+                    description: Rich-text description as HTML
+                  started_at:
+                    type: string
+                    format: datetime
+                  ended_at:
+                    type: string
+                    format: datetime
+                  distance_meters:
+                    type: integer
+                    nullable: true
+                    description: Calculated in the background after save
+                  visited_countries:
+                    type: array
+                    items:
+                      type: string
+                  created_at:
+                    type: string
+                    format: datetime
+                  updated_at:
+                    type: string
+                    format: datetime
+                required:
+                - id
+                - name
+                - started_at
+                - ended_at
+        '422':
+          description: invalid request
+        '401':
+          description: unauthorized
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                trip:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    started_at:
+                      type: string
+                      format: datetime
+                    ended_at:
+                      type: string
+                      format: datetime
+                    description:
+                      type: string
+                      description: Plain text or HTML
+                  required:
+                  - name
+                  - started_at
+                  - ended_at
+  "/api/v1/trips/{id}":
+    get:
+      summary: Show trip
+      tags:
+      - Trips
+      description: Returns the trip without its route geometry. Draw the route from
+        the vector tiles at /api/v1/tiles/trips/{trip_id}/{z}/{x}/{y}.mvt, which apply
+        Privacy Zones and the plan data window.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Trip ID
+        schema:
+          type: integer
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: trip found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  description:
+                    type: string
+                    nullable: true
+                    description: Plain-text description
+                  description_html:
+                    type: string
+                    nullable: true
+                    description: Rich-text description as HTML
+                  started_at:
+                    type: string
+                    format: datetime
+                  ended_at:
+                    type: string
+                    format: datetime
+                  distance_meters:
+                    type: integer
+                    nullable: true
+                    description: Calculated in the background after save
+                  visited_countries:
+                    type: array
+                    items:
+                      type: string
+                  created_at:
+                    type: string
+                    format: datetime
+                  updated_at:
+                    type: string
+                    format: datetime
+                required:
+                - id
+                - name
+                - started_at
+                - ended_at
+        '404':
+          description: trip not found
+        '401':
+          description: unauthorized
+    patch:
+      summary: Update trip
+      tags:
+      - Trips
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Trip ID
+        schema:
+          type: integer
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: trip updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  description:
+                    type: string
+                    nullable: true
+                    description: Plain-text description
+                  description_html:
+                    type: string
+                    nullable: true
+                    description: Rich-text description as HTML
+                  started_at:
+                    type: string
+                    format: datetime
+                  ended_at:
+                    type: string
+                    format: datetime
+                  distance_meters:
+                    type: integer
+                    nullable: true
+                    description: Calculated in the background after save
+                  visited_countries:
+                    type: array
+                    items:
+                      type: string
+                  created_at:
+                    type: string
+                    format: datetime
+                  updated_at:
+                    type: string
+                    format: datetime
+                required:
+                - id
+                - name
+                - started_at
+                - ended_at
+        '422':
+          description: invalid request
+        '403':
+          description: write_api_restricted on the Lite plan
+        '404':
+          description: trip not found
+        '401':
+          description: unauthorized
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                trip:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    started_at:
+                      type: string
+                      format: datetime
+                    ended_at:
+                      type: string
+                      format: datetime
+                    description:
+                      type: string
+                      description: Plain text or HTML
+    delete:
+      summary: Delete trip
+      tags:
+      - Trips
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Trip ID
+        schema:
+          type: integer
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: trip deleted
+        '403':
+          description: write_api_restricted on the Lite plan
+        '404':
+          description: trip not found
         '401':
           description: unauthorized
   "/api/v1/users/exist":
@@ -4989,13 +7326,7 @@ paths:
         Requires the user's current password.
       security:
       - bearer_auth: []
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: 'Bearer token in the format: Bearer {api_key}'
-        schema:
-          type: string
+      parameters: []
       responses:
         '200':
           description: secret provisioned
@@ -5035,13 +7366,7 @@ paths:
         codes.
       security:
       - bearer_auth: []
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: 'Bearer token in the format: Bearer {api_key}'
-        schema:
-          type: string
+      parameters: []
       responses:
         '200':
           description: two-factor enabled
@@ -5081,13 +7406,7 @@ paths:
         user's current password.
       security:
       - bearer_auth: []
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: 'Bearer token in the format: Bearer {api_key}'
-        schema:
-          type: string
+      parameters: []
       responses:
         '200':
           description: backup codes regenerated
@@ -5123,13 +7442,7 @@ paths:
         code).
       security:
       - bearer_auth: []
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: 'Bearer token in the format: Bearer {api_key}'
-        schema:
-          type: string
+      parameters: []
       responses:
         '200':
           description: two-factor disabled
@@ -5165,16 +7478,87 @@ paths:
       - Users
       security:
       - bearer_auth: []
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: 'Bearer token in the format: Bearer {api_key}'
-        schema:
-          type: string
       responses:
         '200':
           description: user found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      email:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      updated_at:
+                        type: string
+                        format: date-time
+                      api_key:
+                        type: string
+                      theme:
+                        type: string
+                      settings:
+                        type: object
+                        properties:
+                          maps:
+                            type: object
+                          fog_of_war_meters:
+                            type: integer
+                          meters_between_routes:
+                            type: integer
+                          preferred_map_layer:
+                            type: string
+                          speed_colored_routes:
+                            type: boolean
+                          points_rendering_mode:
+                            type: string
+                          minutes_between_routes:
+                            type: integer
+                          time_threshold_minutes:
+                            type: integer
+                          merge_threshold_minutes:
+                            type: integer
+                          live_map_enabled:
+                            type: boolean
+                          route_opacity:
+                            type: number
+                          immich_url:
+                            type: string
+                            nullable: true
+                          photoprism_url:
+                            type: string
+                            nullable: true
+                          visits_suggestions_enabled:
+                            type: boolean
+                          speed_color_scale:
+                            type: string
+                            nullable: true
+                          fog_of_war_threshold:
+                            type: integer
+                      admin:
+                        type: boolean
+                  features:
+                    type: object
+                    properties:
+                      family:
+                        type: boolean
+                      family_management:
+                        type: boolean
+                        description: The server offers the family management endpoints
+                      reverse_geocoding:
+                        type: boolean
+                      achievements:
+                        type: boolean
+                        description: Achievements are turned on for this user
+                      achievements_api:
+                        type: boolean
+                        description: The server offers the mobile achievements endpoints
         '401':
           description: unauthorized
     delete:
@@ -5186,13 +7570,7 @@ paths:
         deletes the account immediately when the correct password is supplied.
       security:
       - bearer_auth: []
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: 'Bearer token in the format: Bearer {api_key}'
-        schema:
-          type: string
+      parameters: []
       responses:
         '202':
           description: confirmation email sent (cloud)
@@ -5229,25 +7607,25 @@ paths:
   "/api/v1/visits":
     get:
       summary: List visits
-      tags:
-      - Visits
       parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
+      - name: mask_privacy_zones
+        in: query
+        required: false
+        description: Leave out data inside the user's privacy zones
         schema:
-          type: string
+          type: boolean
       - name: start_at
         in: query
         required: false
-        description: Start date (ISO 8601)
+        description: ISO 8601; pair with end_at; must not be later than end_at; optional
+          only for complete bounding-box selections
         schema:
           type: string
       - name: end_at
         in: query
         required: false
-        description: End date (ISO 8601)
+        description: ISO 8601; pair with start_at; must not be earlier than start_at;
+          optional only for complete bounding-box selections
         schema:
           type: string
       - name: selection
@@ -5280,6 +7658,10 @@ paths:
         description: Northeast longitude for area search
         schema:
           type: number
+      tags:
+      - Visits
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: visits found
@@ -5294,6 +7676,25 @@ paths:
                       type: integer
                     name:
                       type: string
+                      description: 'Displayed name: the custom Visit Name, Place name,
+                        or Location Label'
+                    custom_name:
+                      type: string
+                      nullable: true
+                      description: User-defined Visit Name
+                    display_name:
+                      type: string
+                      description: Visit Name, Place name, or Location Label
+                    location_label:
+                      type: string
+                      nullable: true
+                    place_id:
+                      type: integer
+                      nullable: true
+                    area_id:
+                      type: integer
+                      nullable: true
+                      deprecated: true
                     status:
                       type: string
                       enum:
@@ -5309,41 +7710,63 @@ paths:
                     duration:
                       type: integer
                       description: Duration in minutes
+                    center:
+                      type: object
+                      nullable: true
+                      description: Point-derived fallback when Place/Area are absent;
+                        null without visible coordinates
+                      properties:
+                        latitude:
+                          type: number
+                        longitude:
+                          type: number
+                      required:
+                      - latitude
+                      - longitude
                     place:
                       type: object
+                      nullable: true
                       properties:
                         id:
                           type: integer
+                          nullable: true
                         name:
                           type: string
                         latitude:
                           type: number
                         longitude:
                           type: number
-                        city:
-                          type: string
-                        country:
-                          type: string
+                        visit_radius:
+                          type: integer
                   required:
                   - id
                   - name
+                  - display_name
                   - status
                   - started_at
                   - ended_at
                   - duration
+                  - center
+        '400':
+          description: invalid or missing time range
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
         '401':
           description: unauthorized
     post:
       summary: Create visit
       tags:
       - Visits
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: visit created
@@ -5351,6 +7774,8 @@ paths:
             application/json:
               schema:
                 type: object
+                required:
+                - center
                 properties:
                   id:
                     type: integer
@@ -5366,6 +7791,19 @@ paths:
                     format: datetime
                   duration:
                     type: integer
+                  center:
+                    type: object
+                    nullable: true
+                    description: Point-derived fallback when Place/Area are absent;
+                      null without visible coordinates
+                    properties:
+                      latitude:
+                        type: number
+                      longitude:
+                        type: number
+                    required:
+                    - latitude
+                    - longitude
                   place:
                     type: object
                     properties:
@@ -5377,6 +7815,9 @@ paths:
                         type: number
                       longitude:
                         type: number
+                      address:
+                        type: string
+                        nullable: true
         '422':
           description: invalid request
         '401':
@@ -5402,6 +7843,21 @@ paths:
                     ended_at:
                       type: string
                       format: datetime
+                    address:
+                      type: object
+                      description: Optional address stored on a newly created place;
+                        ignored when the visit reuses a place within 100 m
+                      properties:
+                        street:
+                          type: string
+                        house_number:
+                          type: string
+                        postcode:
+                          type: string
+                        city:
+                          type: string
+                        country:
+                          type: string
                   required:
                   - name
                   - latitude
@@ -5420,12 +7876,8 @@ paths:
         description: Visit ID
         schema:
           type: integer
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: visit updated
@@ -5433,6 +7885,8 @@ paths:
             application/json:
               schema:
                 type: object
+                required:
+                - center
                 properties:
                   id:
                     type: integer
@@ -5448,8 +7902,23 @@ paths:
                     format: datetime
                   duration:
                     type: integer
-                  place:
+                  center:
                     type: object
+                    nullable: true
+                    description: Point-derived fallback when Place/Area are absent;
+                      null without visible coordinates
+                    properties:
+                      latitude:
+                        type: number
+                      longitude:
+                        type: number
+                    required:
+                    - latitude
+                    - longitude
+                  place:
+                    type:
+                    - object
+                    - 'null'
         '404':
           description: visit not found
         '401':
@@ -5470,6 +7939,9 @@ paths:
                     area_id:
                       type: integer
                       nullable: true
+                      deprecated: true
+                      description: Legacy Area ID. It is translated to place_id; do
+                        not send both fields.
                     status:
                       type: string
                       enum:
@@ -5487,12 +7959,8 @@ paths:
         description: Visit ID
         schema:
           type: integer
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '204':
           description: visit deleted
@@ -5512,12 +7980,8 @@ paths:
         description: Visit ID
         schema:
           type: integer
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
       responses:
         '200':
           description: possible places found
@@ -5576,13 +8040,9 @@ paths:
       summary: Merge visits
       tags:
       - Visits
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: visits merged
@@ -5590,6 +8050,8 @@ paths:
             application/json:
               schema:
                 type: object
+                required:
+                - center
                 properties:
                   id:
                     type: integer
@@ -5605,8 +8067,23 @@ paths:
                     format: datetime
                   duration:
                     type: integer
-                  place:
+                  center:
                     type: object
+                    nullable: true
+                    description: Point-derived fallback when Place/Area are absent;
+                      null without visible coordinates
+                    properties:
+                      latitude:
+                        type: number
+                      longitude:
+                        type: number
+                    required:
+                    - latitude
+                    - longitude
+                  place:
+                    type:
+                    - object
+                    - 'null'
         '422':
           description: invalid request
         '401':
@@ -5630,13 +8107,9 @@ paths:
       summary: Bulk update visits
       tags:
       - Visits
-      parameters:
-      - name: Authorization
-        in: header
-        required: true
-        description: Bearer token
-        schema:
-          type: string
+      security:
+      - bearer_auth: []
+      parameters: []
       responses:
         '200':
           description: visits updated
@@ -5674,19 +8147,500 @@ paths:
               required:
               - visit_ids
               - status
+  "/api/v1/visits/batch":
+    post:
+      summary: Create visits in batch
+      tags:
+      - Visits
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: batch processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        status:
+                          type: string
+                          enum:
+                          - created
+                          - duplicate
+                          - failed
+                        visit:
+                          type: object
+                          properties:
+                            center:
+                              type: object
+                              nullable: true
+                              description: Point-derived fallback when Place/Area
+                                are absent; null without visible coordinates
+                              properties:
+                                latitude:
+                                  type: number
+                                longitude:
+                                  type: number
+                              required:
+                              - latitude
+                              - longitude
+                          required:
+                          - center
+                        error:
+                          type: string
+                  created_count:
+                    type: integer
+                  duplicate_count:
+                    type: integer
+                  failed_count:
+                    type: integer
+        '422':
+          description: invalid request
+        '401':
+          description: unauthorized
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                visits:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      latitude:
+                        type: number
+                      longitude:
+                        type: number
+                      started_at:
+                        type: string
+                        format: date-time
+                      ended_at:
+                        type: string
+                        format: date-time
+                      status:
+                        type: string
+                        enum:
+                        - suggested
+                        - confirmed
+                        - declined
+                    required:
+                    - name
+                    - latitude
+                    - longitude
+                    - started_at
+                    - ended_at
+              required:
+              - visits
+  "/api/v1/webhooks":
+    get:
+      summary: Lists geofence webhooks
+      tags:
+      - Geofencing
+      description: Webhooks receive signed geofence enter/leave events. Pro or Family
+        plan on Dawarich Cloud.
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: webhooks
+        '403':
+          description: 'pro_plan_required: the user is on the Lite plan of Dawarich
+            Cloud'
+    post:
+      summary: Creates a geofence webhook
+      tags:
+      - Geofencing
+      description: 'Returns the signing secret once. Requests carry X-Dawarich-Signature:
+        sha256=<HMAC of the body>.'
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '201':
+          description: webhook created, secret included
+        '422':
+          description: invalid webhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                webhook:
+                  type: object
+                  required:
+                  - name
+                  - url
+                  properties:
+                    name:
+                      type: string
+                    url:
+                      type: string
+                    event_types:
+                      type: array
+                      items:
+                        type: integer
+                    place_ids:
+                      type: array
+                      items:
+                        type: integer
+                    active:
+                      type: boolean
+  "/api/v1/webhooks/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      summary: Retrieves a geofence webhook
+      tags:
+      - Geofencing
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: webhook, without its secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  url:
+                    type: string
+                  event_types:
+                    type: array
+                    items:
+                      type: integer
+                    description: 0 = enter, 1 = leave
+                  place_ids:
+                    type: array
+                    items:
+                      type: integer
+                    description: Empty = every place
+                  active:
+                    type: boolean
+                  consecutive_failures:
+                    type: integer
+                  last_delivery_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_success_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '404':
+          description: webhook not found
+    patch:
+      summary: Updates a geofence webhook
+      tags:
+      - Geofencing
+      security:
+      - bearer_auth: []
+      parameters: []
+      responses:
+        '200':
+          description: webhook updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  url:
+                    type: string
+                  event_types:
+                    type: array
+                    items:
+                      type: integer
+                    description: 0 = enter, 1 = leave
+                  place_ids:
+                    type: array
+                    items:
+                      type: integer
+                    description: Empty = every place
+                  active:
+                    type: boolean
+                  consecutive_failures:
+                    type: integer
+                  last_delivery_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_success_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '422':
+          description: invalid webhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                webhook:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    url:
+                      type: string
+                    event_types:
+                      type: array
+                      items:
+                        type: integer
+                    place_ids:
+                      type: array
+                      items:
+                        type: integer
+                    active:
+                      type: boolean
+    delete:
+      summary: Deletes a geofence webhook
+      tags:
+      - Geofencing
+      description: Also allowed on the Lite plan, so webhooks can be removed after
+        a downgrade.
+      security:
+      - bearer_auth: []
+      responses:
+        '204':
+          description: webhook deleted
+  "/api/v1/webhooks/{id}/regenerate_secret":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    post:
+      summary: Replaces the signing secret of a geofence webhook
+      tags:
+      - Geofencing
+      description: The previous secret stops working immediately.
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: the new secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                required:
+                - secret
+  "/api/v1/webhooks/{id}/test":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    post:
+      summary: Sends a test event to a webhook
+      tags:
+      - Geofencing
+      security:
+      - bearer_auth: []
+      responses:
+        '202':
+          description: test delivery queued
+        '429':
+          description: more than five test sends a minute for this webhook (Dawarich
+            Cloud only)
 servers:
-- url: http://{defaultHost}
-  variables:
-    defaultHost:
-      default: localhost:3000
+- url: "/"
 components:
+  schemas:
+    AchievementCard:
+      type: object
+      required:
+      - key
+      - name
+      - kind
+      - code
+      - parent_key
+      - browse_key
+      - share_key
+      - description
+      - rarity
+      - percent
+      - earned_count
+      - target
+      - completed
+      - locked
+      - earned_at
+      - geography_key
+      - silhouette
+      - sharing
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - continent
+          - country
+          - subdivision
+        code:
+          type: string
+          nullable: true
+        parent_key:
+          type: string
+          nullable: true
+        browse_key:
+          type: string
+          nullable: true
+          description: Null for leaves; otherwise the collection key to browse
+        share_key:
+          type: string
+          nullable: true
+          description: Null for subdivisions
+        description:
+          type: string
+          nullable: true
+        rarity:
+          type: string
+        percent:
+          type: integer
+        earned_count:
+          type: integer
+        target:
+          type: integer
+        completed:
+          type: boolean
+        locked:
+          type: boolean
+        earned_at:
+          type: string
+          format: date-time
+          nullable: true
+        geography_key:
+          type: string
+        silhouette:
+          type: object
+          nullable: true
+          properties:
+            path:
+              type: string
+            viewbox:
+              type: string
+        sharing:
+          "$ref": "#/components/schemas/AchievementSharing"
+    AchievementSharing:
+      type: object
+      required:
+      - enabled
+      - url
+      properties:
+        enabled:
+          type: boolean
+        url:
+          type: string
+          nullable: true
+    AchievementSharingResult:
+      allOf:
+      - "$ref": "#/components/schemas/AchievementSharing"
+      - type: object
+        properties:
+          uuid:
+            type: string
+            nullable: true
+    AchievementOverview:
+      type: object
+      properties:
+        summary:
+          type: object
+          properties:
+            earned_countries:
+              type: integer
+            total_countries:
+              type: integer
+            earned_subdivisions:
+              type: integer
+            total_subdivisions:
+              type: integer
+            percent:
+              type: integer
+        collections:
+          type: array
+          items:
+            "$ref": "#/components/schemas/AchievementCard"
+        threshold_minutes:
+          type: number
+    AchievementCollection:
+      type: object
+      properties:
+        collection:
+          "$ref": "#/components/schemas/AchievementCard"
+        cards:
+          type: array
+          items:
+            "$ref": "#/components/schemas/AchievementCard"
+        pagination:
+          type: object
+          properties:
+            current_page:
+              type: integer
+            total_pages:
+              type: integer
+            total_count:
+              type: integer
+            per_page:
+              type: integer
+              example: 12
+        threshold_minutes:
+          type: number
+    AchievementUnlock:
+      type: object
+      required:
+      - id
+      - token
+      - batch_end_id
+      - remaining
+      - card
+      properties:
+        id:
+          type: integer
+        token:
+          type: string
+        batch_end_id:
+          type: integer
+        remaining:
+          type: integer
+        card:
+          "$ref": "#/components/schemas/AchievementCard"
   securitySchemes:
-    api_key:
-      type: apiKey
-      name: api_key
-      in: query
-      description: API key passed as a query parameter
     bearer_auth:
       type: http
       scheme: bearer
-      description: Bearer token authentication
+      description: 'Enter your Dawarich API key. Requests use the Authorization: Bearer
+        header. Existing clients can still use the legacy api_key query parameter.'

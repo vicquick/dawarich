@@ -116,6 +116,8 @@ fi
 # only exists at image-build time.
 if want toolchain; then
   hdr toolchain "Dockerfiles honour the versions upstream declares"
+  bin/fork-dockerfile --check >/dev/null 2>&1 ||
+    bad "Dockerfile is not what bin/fork-dockerfile generates from docker/Dockerfile"
   drift=0
   rv=$(tr -d '[:space:]' < .ruby-version 2>/dev/null)
   if [ -n "$rv" ]; then

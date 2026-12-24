@@ -30,22 +30,23 @@ services:
       APPLICATION_PROTOCOL: http
       PROMETHEUS_EXPORTER_ENABLED: false
   dawarich_redis:
-    image: redis:7.4-alpine
+    image: redis:8-alpine
     container_name: dawarich_redis
-    command: redis-server
+    command: redis-server --save 3600 1
     networks:
       - dawarich
     volumes:
       - dawarich_shared:/data
     restart: always
     healthcheck:
-      test: [ "CMD", "redis-cli", "--raw", "incr", "ping" ]
+      test: [ "CMD", "redis-cli", "-e", "ping" ]
       interval: 10s
       retries: 5
       start_period: 30s
       timeout: 10s
   dawarich_db:
     image: postgis/postgis:17-3.5-alpine
+    # image: imresamu/postgis:17-3.5-alpine # If you're on ARM architecture, use this image instead
     container_name: dawarich_db
     volumes:
       - dawarich_db_data:/var/lib/postgresql/data

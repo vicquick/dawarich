@@ -81,7 +81,7 @@ RSpec.describe Visits::FullHistoryRedetectJob, type: :job do
     it 'deletes orphaned user-owned photon places, keeps manual and global places' do
       photon  = create(:place, user: user, source: :photon, name: 'cafe')
       manual  = create(:place, user: user, source: :manual, name: 'home')
-      global  = create(:place, user: nil,  source: :photon, name: 'park')
+      global  = create(:place, user: create(:user), source: :photon, name: 'park')
 
       create(:visit, user: user, status: :suggested, place: photon,
                      started_at: Time.zone.at(base_ts),
@@ -185,6 +185,14 @@ RSpec.describe Visits::FullHistoryRedetectJob, type: :job do
       empty_user = create(:user).tap { |u| u.update_columns(visits_redetected_at: nil) }
       expect { described_class.new.perform(empty_user.id) }.not_to raise_error
       expect(empty_user.notifications.where(kind: :info)).to exist
+    end
+
+    it 'leads to the visit settings, where re-detection is started' do
+      empty_user = create(:user).tap { |u| u.update_columns(visits_redetected_at: nil) }
+
+      described_class.new.perform(empty_user.id)
+
+      expect(empty_user.notifications.last.action_path).to eq('/settings/data_processing#visits')
     end
   end
 end

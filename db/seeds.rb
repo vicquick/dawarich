@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
-if User.none?
+RichTexts::ResignAttachments.after_key_replacement
+
+# Outside development the first admin registers at /setup (FirstAdminSetupsController),
+# so no instance starts with the publicly documented demo password.
+if Rails.env.development? && User.none?
   Rails.logger.debug 'Creating user...'
 
   email = 'demo@dawarich.app'
@@ -20,7 +24,8 @@ end
 if Country.none?
   Rails.logger.debug 'Creating countries...'
 
-  countries_json = Oj.load(File.read(Rails.root.join('lib/assets/countries.geojson')))
+  countries_path = Rails.root.join('lib/assets/countries.geojson.gz')
+  countries_json = Zlib::GzipReader.open(countries_path) { |gzip| Oj.load(gzip.read) }
 
   factory = RGeo::Geos.factory(srid: 4326)
   countries_multi_polygon = RGeo::GeoJSON.decode(countries_json.to_json, geo_factory: factory)
@@ -37,6 +42,24 @@ if Country.none?
       )
     end
   end
+end
+
+if Timezone.none?
+  Rails.logger.debug 'Creating time zones...'
+
+  Timezones::LoadBoundaries.call_safely('Seeds')
+end
+
+if defined?(Region) && Region.none?
+  Rails.logger.debug 'Creating regions...'
+
+  Achievements::LoadRegions.new.call
+end
+
+if DisputedArea.none?
+  Rails.logger.debug 'Creating disputed areas...'
+
+  Achievements::LoadDisputedAreas.new.call
 end
 
 # vicquick fork: do NOT seed Dawarich's default tags (Home/Work/Favorite/Travel

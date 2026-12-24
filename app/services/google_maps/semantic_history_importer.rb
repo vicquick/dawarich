@@ -26,8 +26,13 @@ class GoogleMaps::SemanticHistoryImporter
 
   def process_batch(batch)
     records = batch.map { |point_data| prepare_point_data(point_data) }
-                   .reject { |record| Points::NullIsland.lonlat?(record[:lonlat]) }
+                   .select { |record| Points::Coordinates.valid_lonlat?(record[:lonlat], exclude_null_island: true) }
     return if records.empty?
+
+    # Dual-write the dimension FK: the backfill only sweeps rows that exist
+    # when it passes. This importer bypasses Imports::BulkInsertable, so it
+    # stamps for itself.
+    dimension_resolver.stamp(records)
 
     Point.upsert_all(
       records,
@@ -39,6 +44,12 @@ class GoogleMaps::SemanticHistoryImporter
     Points::TileEpoch.bump(user_id, timestamps: records.map { |record| record[:timestamp] })
   rescue StandardError => e
     create_notification(I18n.t('services.google_maps.semantic_history_importer.batch_failed', message: e.message))
+  end
+
+  # Memoised across batches: every point of one import shares a single
+  # topic/tracker_id combo, so the whole run costs one lookup.
+  def dimension_resolver
+    @dimension_resolver ||= Points::DimensionResolver.new
   end
 
   def prepare_point_data(point_data)
@@ -57,13 +68,17 @@ class GoogleMaps::SemanticHistoryImporter
   end
 
   def create_notification(message)
-    I18n.with_locale(User.find_by(id: user_id)&.locale || I18n.locale) do
-      Notification.create!(
-        user_id: user_id,
+    user = User.find_by(id: user_id)
+    return unless user
+
+    I18n.with_locale(user.locale) do
+      Notifications::Create.new(
+        user:,
+        kind: :error,
         title: I18n.t('services.google_maps.semantic_history_importer.google_maps_timeline_import_error'),
         content: message,
-        kind: :error
-      )
+        action_path: Notifications.paths.imports_path
+      ).call
     end
   end
 

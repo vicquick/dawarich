@@ -138,7 +138,6 @@ export default class extends Controller {
     "quick",
     "searchArea",
   ]
-  static values = { apiKey: String }
 
   connect() {
     this._debounce = null
@@ -245,7 +244,7 @@ export default class extends Controller {
     const timer = setTimeout(() => ctrl.abort(), 15000)
     try {
       const res = await fetch(
-        `/api/v1/resolve_link?api_key=${encodeURIComponent(this.apiKeyValue)}&url=${encodeURIComponent(q.trim())}`,
+        `/api/v1/resolve_link?url=${encodeURIComponent(q.trim())}`,
         { signal: ctrl.signal },
       )
       if (!res.ok)
@@ -335,7 +334,7 @@ export default class extends Controller {
         ? `category=${encodeURIComponent(cat.category)}`
         : `q=${encodeURIComponent(q)}`
       const res = await fetch(
-        `/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&${p}&limit=24${openParam}${bboxParam}`,
+        `/api/v1/nearby?lat=${c.lat}&lon=${c.lng}&${p}&limit=24${openParam}${bboxParam}`,
       )
       if (!res.ok) return []
       const data = await res.json()
@@ -360,7 +359,7 @@ export default class extends Controller {
   async searchSaved(q) {
     try {
       const res = await fetch(
-        `/api/v1/places?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+        `/api/v1/places?q=${encodeURIComponent(q)}`,
       )
       if (!res.ok) return []
       const data = await res.json()
@@ -390,7 +389,7 @@ export default class extends Controller {
   async searchGeocoder(q) {
     try {
       const res = await fetch(
-        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}${searchBiasParams(this.map)}`,
+        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}${searchBiasParams(this.map)}`,
       )
       if (!res.ok) return []
       const data = await res.json()
@@ -446,7 +445,7 @@ export default class extends Controller {
       const bbox = this.viewBbox()
       const bboxParam = bbox ? `&bbox=${encodeURIComponent(bbox)}` : ""
       const res = await fetch(
-        `/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&category=${encodeURIComponent(cat)}&limit=30${openParam}${bboxParam}`,
+        `/api/v1/nearby?lat=${c.lat}&lon=${c.lng}&category=${encodeURIComponent(cat)}&limit=30${openParam}${bboxParam}`,
       )
       if (!res.ok) return this.renderEmpty("Nearby unavailable")
       const data = await res.json()
@@ -585,7 +584,7 @@ export default class extends Controller {
       const bbox = this.viewBbox()
       const bboxParam = bbox ? `&bbox=${encodeURIComponent(bbox)}` : ""
       const res = await fetch(
-        `/api/v1/nearby?api_key=${encodeURIComponent(this.apiKeyValue)}&lat=${c.lat}&lon=${c.lng}&q=${encodeURIComponent(q)}&limit=30${openParam}${bboxParam}`,
+        `/api/v1/nearby?lat=${c.lat}&lon=${c.lng}&q=${encodeURIComponent(q)}&limit=30${openParam}${bboxParam}`,
       )
       if (!res.ok) return this.renderEmpty("Nothing found nearby")
       const data = await res.json()
@@ -921,7 +920,7 @@ export default class extends Controller {
   async loadShortcuts() {
     try {
       const res = await fetch(
-        `/api/v1/places?filter=tagged&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+        `/api/v1/places?filter=tagged`,
       )
       if (!res.ok) return
       const data = await res.json()

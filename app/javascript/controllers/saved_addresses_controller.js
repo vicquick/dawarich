@@ -1,3 +1,4 @@
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import { Controller } from "@hotwired/stimulus"
 
 // Settings → Saved addresses (vicquick fork).
@@ -11,7 +12,6 @@ import { Controller } from "@hotwired/stimulus"
 // strips the tag from the current place.
 export default class extends Controller {
   static targets = ["row", "input", "results", "current"]
-  static values = { apiKey: String }
 
   connect() {
     this._debounce = null
@@ -41,7 +41,7 @@ export default class extends Controller {
     this._debounce = setTimeout(async () => {
       try {
         const res = await fetch(
-          `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
+          `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}`,
         )
         if (!res.ok) return
         const data = await res.json()
@@ -77,12 +77,12 @@ export default class extends Controller {
       },
     }
     const url = placeId
-      ? `/api/v1/places/${placeId}?api_key=${encodeURIComponent(this.apiKeyValue)}`
-      : `/api/v1/places?api_key=${encodeURIComponent(this.apiKeyValue)}`
+      ? `/api/v1/places/${placeId}`
+      : `/api/v1/places`
     try {
       const res = await fetch(url, {
         method: placeId ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders(),
         body: JSON.stringify(body),
       })
       if (!res.ok) return
@@ -101,9 +101,9 @@ export default class extends Controller {
     const placeId = row.dataset.placeId
     if (!placeId) return
     try {
-      const res = await fetch(`/api/v1/places/${placeId}?api_key=${encodeURIComponent(this.apiKeyValue)}`, {
+      const res = await fetch(`/api/v1/places/${placeId}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders(),
         body: JSON.stringify({ place: { tag_ids: [] } }),
       })
       if (!res.ok) return

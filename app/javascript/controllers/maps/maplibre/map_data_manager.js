@@ -1,13 +1,10 @@
+import { DataLoader } from "controllers/maps/maplibre/data_loader"
+import { mapFit } from "controllers/maps/maplibre/map_fit"
+import { visitBounds } from "controllers/maps/maplibre/visit_bounds"
 import { translate } from "i18n"
-import maplibregl from "maplibre-gl"
 import { Toast } from "maps_maplibre/components/toast"
 import { UpgradeBanner } from "maps_maplibre/components/upgrade_banner"
-import {
-  flightWindows,
-  maskLines,
-  maskPoints,
-} from "maps_maplibre/utils/flight_mask"
-import { trimOutlierCoords } from "maps_maplibre/utils/geometry"
+import { flightWindows } from "maps_maplibre/utils/flight_mask"
 import { isGatedPlan } from "maps_maplibre/utils/layer_gate"
 import { performanceMonitor } from "maps_maplibre/utils/performance_monitor"
 
@@ -24,6 +21,9 @@ export class MapDataManager {
     this.layerManager = controller.layerManager
     this.filterManager = controller.filterManager
     this.eventHandlers = controller.eventHandlers
+    this._pointsGeneration = 0
+    this._pointsArrivalGeneration = 0
+    this._pointsStale = false
   }
 
   /**
@@ -35,21 +35,32 @@ export class MapDataManager {
    * @param {Object} options - Loading options
    */
   async loadMapData(startDate, endDate, options = {}) {
+    this.clearLayerErrors()
     const { showLoading = true } = options
-    // Stepping through days quickly starts a load before the last one is done.
-    // Only the newest may draw; a slow older day must not replace it.
-    this._loadId = (this._loadId || 0) + 1
-    const loadId = this._loadId
-    const superseded = () => loadId !== this._loadId
-    // A load that is replaced before it could frame its day hands that on.
-    const fitBounds = (options.fitBounds ?? true) || !!this._fitPending
+    // vicquick fork: a load that is replaced before it could frame its day
+    // hands that on to the one replacing it.
+    const fitBounds = (options.fitBounds ?? true) || this._fitPending === true
     this._fitPending = fitBounds
+    const loadGeneration = (this._loadGeneration || 0) + 1
+    this._loadGeneration = loadGeneration
     this._hasFittedBounds = false
+    this.lastLoadedData = null
+    this._pointsLoadPromise = null
+    const isCurrent = () => loadGeneration === this._loadGeneration
+    const historyBoundsPromise =
+      fitBounds && this.controller.api?.fetchHistoryBounds
+        ? this.controller.api
+            .fetchHistoryBounds({ start_at: startDate, end_at: endDate })
+            .catch((error) => {
+              console.warn("Failed to fetch history bounds:", error)
+              return null
+            })
+        : Promise.resolve(null)
 
     performanceMonitor.mark("load-map-data")
 
     if (showLoading) {
-      this.controller.showProgress()
+      this.controller.loadingBadge.show()
     }
 
     // Hoisted out of `try` so the `finally` block can await background
@@ -59,125 +70,88 @@ export class MapDataManager {
     try {
       this.layerManager.updatePointTileRange(startDate, endDate)
 
-      // 1. Initialize all layers with empty data for correct z-ordering
-      await this._setupLayers({
-        pointsGeoJSON: EMPTY_GEOJSON,
-        routesGeoJSON: EMPTY_GEOJSON,
-        visitsGeoJSON: EMPTY_GEOJSON,
-        photosGeoJSON: EMPTY_GEOJSON,
-        areasGeoJSON: EMPTY_GEOJSON,
-        tracksGeoJSON: EMPTY_GEOJSON,
-        placesGeoJSON: EMPTY_GEOJSON,
-      })
-      if (superseded()) return null
+      await this._setupLayers(
+        {
+          visitsGeoJSON: EMPTY_GEOJSON,
+          photosGeoJSON: EMPTY_GEOJSON,
+          placesGeoJSON: EMPTY_GEOJSON,
+          flightsGeoJSON: EMPTY_GEOJSON,
+        },
+        isCurrent,
+      )
+      if (!isCurrent()) return null
 
       // Visits load is windowed to the current map viewport. On first
       // load `getBounds()` may not have settled yet — fall back to an
       // unbounded fetch in that case so we don't drop visits silently.
-      const map = this.controller?.map
-      let viewportBounds
-      if (map?.getBounds) {
-        const b = map.getBounds()
-        viewportBounds = {
-          sw_lat: b.getSouth(),
-          sw_lng: b.getWest(),
-          ne_lat: b.getNorth(),
-          ne_lng: b.getEast(),
-        }
-      }
+      const viewportBounds = this.controller.map?.getBounds
+        ? visitBounds(this.controller.map)
+        : undefined
 
-      // 2. Fetch data with incremental callbacks
       data = await this.dataLoader.fetchMapData(startDate, endDate, {
         viewportBounds,
         onUpdate: showLoading
           ? (info) => {
-              if (!superseded()) this.controller.updateLoadingCounts(info)
+              if (isCurrent()) this.controller.loadingBadge.update(info)
             }
           : null,
         onLayerData: (source, geoJSON) => {
-          if (!superseded()) this._updateLayerBySource(source, geoJSON)
-        },
-        onTracksLoaded: (tracksGeoJSON) => {
-          if (superseded()) return
-          console.log(
-            "[MapDataManager] Updating tracks layer from background load",
-          )
-          this._updateTracksLayer(tracksGeoJSON)
-          // Tracks usually have the largest bbox of any layer (they include
-          // every leg between visits), so when they arrive late we re-fit to
-          // them — but if an earlier fit already covers them we skip the
-          // pointless blink, and otherwise ease rather than snap so the late
-          // correction reads as intentional. skipIfCovered only applies
-          // after a real fit: the initial world view trivially "covers"
-          // everything and must not suppress the only fit.
-          if (fitBounds && tracksGeoJSON?.features?.length) {
-            this._fitMapToBounds(tracksGeoJSON, {
-              skipIfCovered: this._hasFittedBounds,
-              animate: this._hasFittedBounds,
-            })
-            this._hasFittedBounds = true
-          }
+          if (isCurrent()) this._updateLayerBySource(source, geoJSON)
         },
         onPhotosLoaded: (photosGeoJSON) => {
-          if (superseded()) return
+          if (!isCurrent()) return
           console.log(
             "[MapDataManager] Updating photos layer from background load",
           )
           this._updatePhotosLayer(photosGeoJSON)
         },
       })
+      if (!isCurrent()) return null
 
-      if (superseded()) return null
-      this._fitPending = false
-
-      // 3. Store visits for filtering
       this.filterManager.setAllVisits(data.visits)
 
-      // 4. Store data for replay and other features
       this.lastLoadedData = data
+      for (const source of data.failedSources ?? []) {
+        if (source !== "photos")
+          this.offerRetry(source, data, startDate, endDate)
+      }
+      this.applyFlightMask()
 
-      // 5. Show upsell banner for Lite users when searching outside the 12-month window
+      // Show upsell banner for Lite users when searching outside the 12-month window
       if (isGatedPlan(this.controller.userPlanValue)) {
         this._showDataWindowBanner()
       }
 
-      // 6. Fit bounds if requested — use the first available data source.
-      // Skipped when the tracks background fetch already fitted (it can
-      // land first on fast responses) so we never fit twice.
-      if (fitBounds && !this._hasFittedBounds) {
-        this._hasFittedBounds = this._fitToFirstAvailable([
-          data.pointsGeoJSON,
-          data.routesGeoJSON,
-          data.visitsGeoJSON,
-        ])
+      // Fit bounds if requested.
+      if (fitBounds) {
+        const historyBounds = await historyBoundsPromise
+        if (isCurrent()) {
+          this._hasFittedBounds = this._fitToHistoryBounds(historyBounds)
+        }
+        if (isCurrent() && !this._hasFittedBounds) {
+          this._hasFittedBounds = this._fitToFirstAvailable([
+            data.visitsGeoJSON,
+            data.placesGeoJSON,
+          ])
+        }
       }
+      if (!isCurrent()) return null
+      this._fitPending = false
 
-      // 7. Reload hexagons if currently visible — they own their own fetch
-      // pipeline (raw points + h3 aggregation), so they need a date-range
-      // reload separate from the main data flow.
-      const hexagonLayer = this.layerManager.getLayer("hexagons")
-      if (hexagonLayer?.visible) {
-        hexagonLayer
-          .reload({ start_at: startDate, end_at: endDate })
-          .catch((error) => {
-            console.error("[MapDataManager] Hexagon reload failed:", error)
-          })
-      }
+      this.layerManager.getLayer("fog")?.reloadHexagons()
 
-      // 8. Reload fog hexagons if fog is visible in hexagon mode — same
-      // reasoning: they own their own fetch pipeline.
-      const fogLayer = this.layerManager.getLayer("fog")
-      if (fogLayer?.visible && fogLayer.mode === "hexagons") {
-        fogLayer.reloadHexagons()
-      }
+      // Dispatched as maps--maplibre:period-loaded; first_map_view listens.
+      this.controller.dispatch?.("period-loaded", {
+        detail: { startDate, endDate },
+      })
 
       return data
     } catch (error) {
-      if (superseded()) return null
+      if (!isCurrent()) return null
       this._fitPending = false
       console.error("[MapDataManager] Failed to load map data:", error)
       if (showLoading) {
-        this.controller.hideProgress()
+        this.controller.loadingBadge.hide()
       }
       Toast.error(
         translate("messages.failed_to_load_location_data_please_try_again"),
@@ -191,9 +165,11 @@ export class MapDataManager {
       // running the safety net. If we don't, the badge gets force-hidden
       // while tracks are still loading — see issue: "loader disappears
       // before tracks are rendered."
-      if (data?.backgroundReady) {
+      if (isCurrent() && data?.backgroundReady) {
         try {
           await data.backgroundReady
+          if (data.failedSources?.includes("photos"))
+            this.offerRetry("photos", data, startDate, endDate)
         } catch {
           /* allSettled never rejects but be defensive */
         }
@@ -202,21 +178,64 @@ export class MapDataManager {
       // Safety net: if the counter didn't complete (e.g. no sources expected,
       // or the user has every layer disabled), ensure the badge is dismissed
       // after a short delay so it doesn't linger forever.
-      if (
-        showLoading &&
-        !superseded() &&
-        this.controller.hasProgressBadgeTarget
-      ) {
-        const badge = this.controller.progressBadgeTarget
-        if (
-          badge.classList.contains("visible") &&
-          !badge.classList.contains("complete")
-        ) {
-          badge.classList.add("complete")
-          setTimeout(() => this.controller.hideProgress(), 800)
-        }
+      if (isCurrent() && showLoading) {
+        this.controller.loadingBadge.dismissIfIncomplete()
       }
     }
+  }
+
+  clearLayerErrors() {
+    for (const toast of this.layerErrors ?? []) toast?.remove()
+    this.layerErrors = new Set()
+  }
+
+  offerRetry(source, data, startDate, endDate) {
+    const current = () =>
+      this.lastLoadedData === data && !this.controller._disconnected
+    if (!current()) return
+    const toast = Toast.retry(
+      translate(`messages.failed_to_load_${source}`),
+      translate("messages.retry"),
+      async () => {
+        this.layerErrors.delete(toast)
+        const settings = this.dataLoader.settings
+        if (!current() || !settings[`${source}Enabled`]) return
+        const loader = new DataLoader(this.dataLoader.api, {
+          ...settings,
+          visitsEnabled: false,
+          placesEnabled: false,
+          flightsEnabled: false,
+          photosEnabled: false,
+          [`${source}Enabled`]: true,
+        })
+        const viewportBounds = visitBounds(this.controller.map)
+        const result = await loader.fetchMapData(startDate, endDate, {
+          viewportBounds,
+          onPhotosLoaded: () => {},
+        })
+        await result.backgroundReady
+        if (!current() || !this.dataLoader.settings[`${source}Enabled`]) return
+        if (
+          source === "visits" &&
+          JSON.stringify(viewportBounds) !==
+            JSON.stringify(visitBounds(this.controller.map))
+        )
+          return
+        if (result.failedSources.includes(source)) {
+          this.offerRetry(source, data, startDate, endDate)
+          return
+        }
+        data.failedSources = data.failedSources.filter(
+          (name) => name !== source,
+        )
+        if (source !== "flights") data[source] = result[source]
+        if (source === "visits") this.filterManager.setAllVisits(result.visits)
+        const key = `${source}GeoJSON`
+        data[key] = result[key]
+        this._updateLayerBySource(source, data[key])
+      },
+    )
+    this.layerErrors.add(toast)
   }
 
   /**
@@ -224,57 +243,73 @@ export class MapDataManager {
    * Deduplicates concurrent calls via a shared promise.
    */
   async ensurePointsLoaded() {
-    if (this.lastLoadedData?.points?.length > 0) return
-    if (!this._pointsLoadPromise) {
-      this._pointsLoadPromise = this._loadPoints()
-    }
-    return this._pointsLoadPromise
+    let generation
+    do {
+      if (!this._pointsStale && this.lastLoadedData?.points?.length > 0) return
+      generation = this._pointsGeneration
+      if (!this._pointsLoadPromise) {
+        const promise = this._loadPoints()
+        this._pointsLoadPromise = promise
+        const clearPending = () => {
+          if (this._pointsLoadPromise === promise)
+            this._pointsLoadPromise = null
+        }
+        void promise.then(clearPending, clearPending)
+      }
+      await this._pointsLoadPromise
+    } while (generation !== this._pointsGeneration)
   }
 
-  /**
-   * Fetch points data, cache it, and update all 5 point-dependent layers.
-   * @private
-   */
+  invalidatePoints({ appendOnly = false } = {}) {
+    this.controller.rangeStatistics?.refresh()
+    this._pointsStale = true
+    if (appendOnly) {
+      this._pointsArrivalGeneration += 1
+      return
+    }
+    this._pointsGeneration += 1
+    this._pointsLoadPromise = null
+    if (!this.lastLoadedData) return
+    this.lastLoadedData.points = []
+    this.lastLoadedData.pointsGeoJSON = EMPTY_GEOJSON
+  }
+
+  /** Fetch exact points only for explicit bounded consumers such as replay. */
   async _loadPoints() {
+    const loadGeneration = this._loadGeneration
+    const pointsGeneration = this._pointsGeneration
+    const isCurrent = () =>
+      loadGeneration === this._loadGeneration &&
+      pointsGeneration === this._pointsGeneration
     try {
-      this.controller.showProgress()
-      this.controller.updateLoadingCounts({
-        counts: { points: 0 },
-        isComplete: false,
-      })
+      this.controller.loadingBadge.start("points")
 
-      const {
-        points,
-        pointsGeoJSON,
-        allPointsGeoJSON,
-        routesGeoJSON,
-        routesBaseGeoJSON,
-      } = await this.dataLoader.fetchPointsData(
-        this.controller.startDateValue,
-        this.controller.endDateValue,
-      )
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const arrivalGeneration = this._pointsArrivalGeneration
+        const { points, pointsGeoJSON } = await this.dataLoader.fetchPointsData(
+          this.controller.startDateValue,
+          this.controller.endDateValue,
+        )
+        if (!isCurrent()) return
 
-      if (!this.lastLoadedData) this.lastLoadedData = {}
-      this.lastLoadedData.points = points
-      this.lastLoadedData.pointsGeoJSON = pointsGeoJSON
-      this.lastLoadedData.routesGeoJSON = routesGeoJSON
-      this.lastLoadedData.routesBaseGeoJSON = routesBaseGeoJSON
+        const stale = arrivalGeneration !== this._pointsArrivalGeneration
+        if (stale && attempt === 0) continue
 
-      this._updateLayerBySource("points", pointsGeoJSON)
-      // Heatmap, fog and scratch need all points
-      this._updateLayerBySource("heatmap", allPointsGeoJSON)
-      this._updateLayerBySource("routes", routesGeoJSON)
-      this._updateLayerBySource("routes-base", routesBaseGeoJSON)
-      this._updateLayerBySource("fog", allPointsGeoJSON)
-      this._updateLayerBySource("scratch", allPointsGeoJSON)
+        if (!this.lastLoadedData) this.lastLoadedData = {}
+        this.lastLoadedData.points = points
+        this.lastLoadedData.pointsGeoJSON = pointsGeoJSON
+        this._pointsStale = stale
 
-      this.controller.updateLoadingCounts({
-        counts: { points: points.length },
-        isComplete: true,
-      })
+        this.controller.loadingBadge.finish("points", points.length)
+        return
+      }
     } finally {
-      this._pointsLoadPromise = null
-      this.controller.hideProgress()
+      if (
+        loadGeneration === this._loadGeneration &&
+        (pointsGeneration === this._pointsGeneration ||
+          !this._pointsLoadPromise)
+      )
+        this.controller.loadingBadge.hide()
     }
   }
 
@@ -283,26 +318,10 @@ export class MapDataManager {
    * @private
    */
   _updateLayerBySource(source, geoJSON) {
-    // Handle routes-base separately — it updates the routes layer's base source
-    if (source === "routes-base") {
-      const routesLayer = this.layerManager?.getLayer("routes")
-      if (routesLayer?.updateBaseData) {
-        routesLayer.updateBaseData(geoJSON)
-      }
-      return
-    }
-
     const layerMap = {
-      points: "points",
-      heatmap: "heatmap",
-      routes: "routes",
       visits: "visits",
-      areas: "areas",
       places: "places",
-      tracks: "tracks",
       photos: "photos",
-      fog: "fog",
-      scratch: "scratch",
       flights: "flights",
     }
     const layerName = layerMap[source]
@@ -319,51 +338,19 @@ export class MapDataManager {
   }
 
   /**
-   * Give AirTrail flights render priority: when the Flights layer is visible,
-   * hide GPS points/routes/tracks that fall inside a flight's time window.
-   * When hidden, restore the original (unmasked) GPS geometry. Reversible.
+   * Give AirTrail flights render priority using filters on both MVT layers.
    */
   applyFlightMask() {
     const flightsLayer = this.layerManager?.getLayer("flights")
     const data = this.lastLoadedData
     if (!data) return
 
-    const pointsLayer = this.layerManager?.getLayer("points")
-    const routesLayer = this.layerManager?.getLayer("routes")
-    const tracksLayer = this.layerManager?.getLayer("tracks")
-
     const windows = flightsLayer?.visible
       ? flightWindows(data.flightsGeoJSON)
       : []
-
-    if (windows.length === 0) {
-      pointsLayer?.update(data.pointsGeoJSON || EMPTY_GEOJSON)
-      routesLayer?.update(data.routesGeoJSON || EMPTY_GEOJSON)
-      if (data.tracksGeoJSON) tracksLayer?.update(data.tracksGeoJSON)
-      return
-    }
-
-    pointsLayer?.update(
-      maskPoints(data.pointsGeoJSON || EMPTY_GEOJSON, windows),
-    )
-    routesLayer?.update(maskLines(data.routesGeoJSON || EMPTY_GEOJSON, windows))
-    if (data.tracksGeoJSON) {
-      tracksLayer?.update(maskLines(data.tracksGeoJSON, windows))
-    }
-  }
-
-  /**
-   * Update tracks layer after background load completes
-   * @private
-   */
-  _updateTracksLayer(tracksGeoJSON) {
-    const tracksLayer = this.layerManager?.getLayer("tracks")
-    if (tracksLayer) {
-      tracksLayer.update(tracksGeoJSON)
-      if (this.lastLoadedData) {
-        this.lastLoadedData.tracksGeoJSON = tracksGeoJSON
-      }
-    }
+    this.layerManager?.getLayer("points-mvt")?.setFlightWindows(windows)
+    this.layerManager?.getLayer("tracks-mvt")?.setFlightWindows(windows)
+    this.layerManager?.getLayer("map-editor")?.reapplyTileFilters()
   }
 
   /**
@@ -384,24 +371,25 @@ export class MapDataManager {
    * Setup all map layers with loaded data
    * @private
    */
-  async _setupLayers(data) {
+  async _setupLayers(data, isCurrent = () => true) {
     const addAllLayers = async () => {
+      if (!isCurrent()) return
       await this.layerManager.addAllLayers(
-        data.pointsGeoJSON,
-        data.routesGeoJSON,
         data.visitsGeoJSON,
         data.photosGeoJSON,
-        data.areasGeoJSON,
-        data.tracksGeoJSON,
         data.placesGeoJSON,
         data.flightsGeoJSON,
+        isCurrent,
       )
+      if (!isCurrent()) return
 
       // Setup event handlers after layers are added
       this.layerManager.setupLayerEventHandlers({
         handlePointClick: this.eventHandlers.handlePointClick.bind(
           this.eventHandlers,
         ),
+        handleEditablePointClick:
+          this.eventHandlers.handleEditablePointClick.bind(this.eventHandlers),
         handleVisitClick: this.eventHandlers.handleVisitClick.bind(
           this.eventHandlers,
         ),
@@ -411,22 +399,7 @@ export class MapDataManager {
         handlePlaceClick: this.eventHandlers.handlePlaceClick.bind(
           this.eventHandlers,
         ),
-        handleAreaClick: this.eventHandlers.handleAreaClick.bind(
-          this.eventHandlers,
-        ),
         handleAnomalyClick: this.eventHandlers.handleAnomalyClick.bind(
-          this.eventHandlers,
-        ),
-        handleRouteClick: this.eventHandlers.handleRouteClick.bind(
-          this.eventHandlers,
-        ),
-        handleRouteHover: this.eventHandlers.handleRouteHover.bind(
-          this.eventHandlers,
-        ),
-        handleRouteMouseLeave: this.eventHandlers.handleRouteMouseLeave.bind(
-          this.eventHandlers,
-        ),
-        clearRouteSelection: this.eventHandlers.clearRouteSelection.bind(
           this.eventHandlers,
         ),
         handleTrackClick: this.eventHandlers.handleTrackClick.bind(
@@ -435,11 +408,17 @@ export class MapDataManager {
         clearTrackSelection: this.eventHandlers.clearTrackSelection.bind(
           this.eventHandlers,
         ),
+        clearPointSelection: this.eventHandlers.clearPointSelection.bind(
+          this.eventHandlers,
+        ),
+        canDragPoint: (properties) =>
+          this.eventHandlers.pointDrag?.canDrag(properties) === true,
       })
     }
 
     // Wait for style to be loaded before adding layers.
-    // Use "idle" (fires after every render) instead of "load" (fires only once).
+    // Check on "render" as well as "idle": an animated layer keeps the map
+    // rendering, and "idle" never fires while it runs.
     // Also use isStyleLoaded() instead of loaded() — layers only need the style,
     // not all tiles, and loaded() can return false during re-renders triggered
     // by setPaintProperty, causing a hang if we wait for "load".
@@ -447,9 +426,14 @@ export class MapDataManager {
       await addAllLayers()
     } else {
       await new Promise((resolve, reject) => {
-        const onIdle = async () => {
+        const onReady = async () => {
           if (this.map.isStyleLoaded()) {
-            this.map.off("idle", onIdle)
+            this.map.off("idle", onReady)
+            this.map.off("render", onReady)
+            if (!isCurrent()) {
+              resolve()
+              return
+            }
             try {
               await addAllLayers()
               resolve()
@@ -458,7 +442,8 @@ export class MapDataManager {
             }
           }
         }
-        this.map.on("idle", onIdle)
+        this.map.on("idle", onReady)
+        this.map.on("render", onReady)
       })
     }
   }
@@ -468,78 +453,16 @@ export class MapDataManager {
    * @returns {boolean} true if bounds were fitted
    * @private
    */
-  _fitToFirstAvailable(geojsonSources) {
-    for (const geojson of geojsonSources) {
-      if (geojson?.features?.length > 0) {
-        this._fitMapToBounds(geojson)
-        return true
-      }
-    }
-    return false
-  }
-
-  /**
-   * Fit map to data bounds. Handles Point, LineString, and Polygon geometries.
-   * Sparse extreme outliers (stray GPS points, lone far-away arcs) are trimmed
-   * first so one bad coordinate can't drag the viewport into the ocean.
-   * @private
-   */
-  _fitMapToBounds(geojson, { animate = false, skipIfCovered = false } = {}) {
-    if (!geojson?.features?.length) return
-
-    const coords = []
-
-    for (const feature of geojson.features) {
-      const { type, coordinates } = feature.geometry
-      if (type === "Point") {
-        coords.push(coordinates)
-      } else if (type === "LineString") {
-        coords.push(...coordinates)
-      } else if (type === "Polygon" || type === "MultiLineString") {
-        for (const ring of coordinates) {
-          coords.push(...ring)
-        }
-      }
-    }
-
-    const bounds = new maplibregl.LngLatBounds()
-    for (const coord of trimOutlierCoords(coords)) {
-      bounds.extend(coord)
-    }
-
-    if (bounds.isEmpty()) return
-    if (skipIfCovered && this._boundsCovered(bounds)) return
-
-    this.map.fitBounds(bounds, {
-      padding: 50,
-      maxZoom: 15,
-      animate,
-    })
-  }
-
-  /**
-   * Whether the current viewport already contains the given bounds.
-   * @private
-   */
-  _boundsCovered(bounds) {
-    const view = this.map.getBounds()
-    return (
-      view.contains(bounds.getSouthWest()) &&
-      view.contains(bounds.getNorthEast())
-    )
-  }
-
   /**
    * Show a persistent upgrade banner for Lite users when the queried date
    * range extends beyond the 12-month data window.
    * @private
    */
   _showDataWindowBanner() {
-    const startDate = new Date(this.controller.startDateValue)
-    const twelveMonthsAgo = new Date()
-    twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12)
+    const windowStart = this.controller.dataWindowStartValue
+    if (!windowStart) return
 
-    if (startDate < twelveMonthsAgo) {
+    if (new Date(this.controller.startDateValue) < new Date(windowStart)) {
       UpgradeBanner.show({
         message: translate(
           "messages.your_lite_plan_includes_the_last_12_months_of_data",
@@ -550,3 +473,5 @@ export class MapDataManager {
     }
   }
 }
+
+Object.assign(MapDataManager.prototype, mapFit)

@@ -24,7 +24,7 @@ module Users
       end
 
       def current_year_stats
-        @current_year_stats ||= user.stats.where(year: year)
+        @current_year_stats ||= user.scoped_stats.where(year: year)
       end
 
       def previous_countries
@@ -58,7 +58,6 @@ module Users
 
           toponyms.filter_map do |t|
             next unless t.is_a?(Hash) && t['country'].present?
-            next unless t['cities'].is_a?(Array) && t['cities'].any?
 
             t['country']
           end

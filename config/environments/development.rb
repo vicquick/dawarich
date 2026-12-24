@@ -80,6 +80,11 @@ Rails.application.configure do
   # Raises error for missing translations.
   # config.i18n.raise_on_missing_translations = true
 
+  # Match production (and staging), which both enable fallbacks. Without this,
+  # a missing translation renders the humanised key locally but the English
+  # string in production, so local locale QA does not reflect what users see.
+  config.i18n.fallbacks = true
+
   # Annotate rendered view with file names.
   config.action_view.annotate_rendered_view_with_filenames = true
 
@@ -89,9 +94,11 @@ Rails.application.configure do
   # Raise error when a before_action's only/except options reference missing actions
   config.action_controller.raise_on_missing_callback_actions = true
 
-  hosts = ENV.fetch('APPLICATION_HOSTS', 'localhost').split(',').map(&:strip)
+  hosts = ApplicationHosts.for_rails
 
-  config.action_mailer.default_url_options = { host: ENV['DOMAIN'] || hosts.first, port: ENV.fetch('PORT', 3000) }
+  config.action_mailer.default_url_options = {
+    host: ENV['DOMAIN'] || ApplicationHosts.url_host(hosts), port: ENV.fetch('PORT', 3000)
+  }
 
   config.hosts.concat(hosts) if hosts.present?
 
