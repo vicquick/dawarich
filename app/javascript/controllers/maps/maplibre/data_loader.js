@@ -279,6 +279,11 @@ export class DataLoader {
         const properties = {
           id: place.id,
           name: place.name,
+          // vicquick fork: our place labels are drawn by the map, whose font
+          // has no emoji; one in a name would cost the label (#2365).
+          label: (place.name || "")
+            .replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, "")
+            .trim(),
           latitude: center[1],
           longitude: center[0],
           note: place.note,

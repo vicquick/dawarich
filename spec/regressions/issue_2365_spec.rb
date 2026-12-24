@@ -4,8 +4,9 @@ require 'spec_helper'
 
 RSpec.describe 'Issue #2365: emoji map labels' do
   javascript_root = File.expand_path('../../app/javascript', __dir__)
+  # vicquick fork: places_layer.js draws its labels on the map and leaves emoji
+  # out of them; see spec/javascript/fork_map_layers_test.mjs.
   label_sources = %w[
-    maps_maplibre/layers/places_layer.js
     maps_maplibre/layers/visits_layer.js
     maps_maplibre/layers/family_layer.js
     controllers/family_map_controller.js

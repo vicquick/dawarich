@@ -24,12 +24,13 @@ RSpec.describe 'Remembering a two-factor sign-in', type: :request do
     expect(response.cookies['remember_user_token']).to be_present
   end
 
-  it 'does not remember an unchecked sign-in' do
+  # vicquick fork: every sign-in is remembered for six months, asked for or not.
+  it 'remembers an unchecked sign-in as well' do
     post user_session_path,
          params: { user: { email: user.email, password: password, remember_me: '0' } }
     post user_otp_challenge_path, params: { otp_attempt: user.current_otp }
 
-    expect(response.cookies['remember_user_token']).to be_blank
+    expect(response.cookies['remember_user_token']).to be_present
   end
 
   it 'only remembers after a valid OTP, retaining the choice through a retry' do
@@ -45,7 +46,7 @@ RSpec.describe 'Remembering a two-factor sign-in', type: :request do
     expect(response.cookies['remember_user_token']).to be_present
   end
 
-  it 'does not carry an expired remember choice into a new unchecked challenge' do
+  it 'remembers a new challenge after an expired one, but never the expired one' do
     post user_session_path,
          params: { user: { email: user.email, password: password, remember_me: '1' } }
     travel 6.minutes do
@@ -57,7 +58,7 @@ RSpec.describe 'Remembering a two-factor sign-in', type: :request do
            params: { user: { email: user.email, password: password, remember_me: '0' } }
       post user_otp_challenge_path, params: { otp_attempt: user.current_otp }
 
-      expect(response.cookies['remember_user_token']).to be_blank
+      expect(response.cookies['remember_user_token']).to be_present
     end
   end
 

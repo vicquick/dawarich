@@ -133,7 +133,7 @@ export class PlacesLayer extends BaseLayer {
         filter: ofKind("center"),
         minzoom: 15,
         layout: {
-          "text-field": ["get", "name"],
+          "text-field": ["get", "label"],
           // The only font the basemap's glyph source has.
           "text-font": ["Noto Sans Regular"],
           "text-size": byZoom(15, 10, 18, 12.5),

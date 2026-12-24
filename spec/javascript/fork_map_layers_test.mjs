@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { expression, validateStyleMin } from "@maplibre/maplibre-gl-style-spec"
+import { DataLoader } from "controllers/maps/maplibre/data_loader"
 import { PlacesLayer } from "maps_maplibre/layers/places_layer"
 import { TracksMvtLayer } from "maps_maplibre/layers/tracks_mvt_layer"
 import { LIVE_TRACKS } from "maps_maplibre/utils/track_source_filter"
@@ -115,4 +116,14 @@ test("only places with a colour from the server get a pin", () => {
     evaluate(filter, { featureKind: "center", color }, "boolean")
   assert.equal(shown("#ff0000"), true)
   assert.equal(shown(null), false)
+})
+
+test("an emoji in a place name stays out of the label the map draws", () => {
+  const place = (name) => ({ id: 1, name, latitude: "1", longitude: "2" })
+  const label = (name) =>
+    new DataLoader().placesToGeoJSON([place(name)]).features[1].properties
+  assert.equal(label("🏠 Zuhause").label, "Zuhause")
+  assert.equal(label("🏠 Zuhause").name, "🏠 Zuhause")
+  assert.equal(label("Café 1. Straße").label, "Café 1. Straße")
+  assert.equal(label(null).label, "")
 })
