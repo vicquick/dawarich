@@ -16,13 +16,13 @@ RSpec.describe 'P2 first-run and sharing feedback', type: :request do
     end
   end
 
-  it 'defers the changelog prompt until onboarding is complete' do
+  it 'never shows the changelog prompt on a self-hosted instance (vicquick fork)' do
     allow(DawarichSettings).to receive(:self_hosted?).and_return(true)
     get map_v2_path
     expect(response.body).not_to include('Stay up to date?')
     patch settings_onboarding_path
     get map_v2_path
-    expect(response.body).to include('Stay up to date?')
+    expect(response.body).not_to include('Stay up to date?')
   end
 
   it 'explains a failed import and offers another upload on the import page' do

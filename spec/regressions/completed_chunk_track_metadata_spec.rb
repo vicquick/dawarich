@@ -6,10 +6,10 @@ RSpec.describe 'Completed chunk track metadata' do
   let(:user) { create(:user, settings: { 'minutes_between_routes' => 60, 'meters_between_routes' => 100 }) }
   let(:base_time) { Time.utc(2026, 7, 17) }
 
-  def generate_chunks(order, tracker_id: 'synthetic-device', step: 0.1)
+  def generate_chunks(order, tracker_id: 'synthetic-device', step: 0.1, import: nil)
     rows = 217.times.map do |index|
       { user_id: user.id, timestamp: base_time.to_i + index * 1200,
-        lonlat: "POINT(#{13 + index * step} 52)", tracker_id: tracker_id,
+        lonlat: "POINT(#{13 + index * step} 52)", tracker_id: tracker_id, import_id: import&.id,
         altitude: index, anomaly: false, created_at: Time.current, updated_at: Time.current }
     end
     Point.insert_all!(rows)
@@ -58,6 +58,13 @@ RSpec.describe 'Completed chunk track metadata' do
     generate_chunks([0, 1, 2], tracker_id: nil, step: 0.01)
     expect(user.tracks.count).to eq(3)
     expect_consistent_metadata
+  end
+
+  # vicquick fork: the map hides tracks by the import they came from
+  it 'names the import on every track built from an imported file' do
+    import = create(:import, user:)
+    generate_chunks([0, 1, 2], tracker_id: nil, import:)
+    expect(user.tracks.pluck(:import_id)).to eq([import.id] * 3)
   end
 
   it 'retains the existing merge for a densely sampled route' do

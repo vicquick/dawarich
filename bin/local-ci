@@ -59,7 +59,7 @@ start_containers() { # source dir
   docker run -d --name dwci-pg --network "$NET" --cgroup-parent ci.slice \
     --cpus 1 --memory 2g --tmpfs /var/lib/postgresql/data \
     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
-    postgis/postgis:17-3.5 -c fsync=off -c synchronous_commit=off \
+    postgis/postgis:17-3.5-alpine -c fsync=off -c synchronous_commit=off \
     -c full_page_writes=off >/dev/null || return 1
   # One Redis per shard: specs clear the cache.
   docker run -d --name dwci-redis --network "$NET" --cgroup-parent ci.slice \
