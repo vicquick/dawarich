@@ -1864,3 +1864,40 @@ details.timeline-day[open] + .timeline-diary-notes {
   transform: translateX(-50%);
   color: oklch(var(--bc));
 }
+
+/* An open side panel narrows the map: centre the search and the period over
+   what is left of it. Widths as for .map-button-cluster. */
+@media (min-width: 769px) {
+  .maps-maplibre-container.panel-open {
+    & ~ .map-search,
+    & ~ .map-date-float {
+      --open-panel: 480px;
+    }
+
+    /* 4.5rem: the button cluster next to the panel. */
+    & ~ .map-search {
+      left: calc(var(--open-panel) + 4.5rem);
+    }
+
+    & ~ .map-date-float {
+      left: calc(50% + var(--open-panel) / 2 + 2rem);
+    }
+  }
+
+  @media (max-width: 1280px) {
+    .maps-maplibre-container.panel-open ~ :is(.map-search, .map-date-float) {
+      --open-panel: 420px;
+    }
+  }
+
+  @media (max-width: 1024px) {
+    .maps-maplibre-container.panel-open ~ :is(.map-search, .map-date-float) {
+      --open-panel: 380px;
+    }
+  }
+
+  /* Its own button in the bottom right corner does the job here. */
+  .map-button-cluster__btn.map-button-cluster__btn--phone {
+    display: none;
+  }
+}
