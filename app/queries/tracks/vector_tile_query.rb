@@ -255,7 +255,8 @@ class Tracks::VectorTileQuery
          .select(:id, :start_at, :end_at, :distance, :avg_speed, :duration,
                  :dominant_mode, :original_path, :lock_version, :import_id,
                  Arel.sql("#{snapped_sql} AS snapped"),
-                 Arel.sql("CASE WHEN #{snapped_sql} THEN tracks.matched_path ELSE tracks.original_path END AS display_path"))
+                 Arel.sql("CASE WHEN #{snapped_sql} THEN tracks.matched_path " \
+                          'ELSE tracks.original_path END AS display_path'))
   end
 
   # vicquick fork: draw the line snapped to real streets once the match is good

@@ -68,8 +68,8 @@ RSpec.describe Tracks::VectorTileQuery do
       track
     end
 
-    def corners(z: 10, x: 512, y: 511)
-      feature_rows(z:, x:, y:).map { |row| npoints(row['geom']) }
+    def corners
+      feature_rows(z: 10, x: 512, y: 511).map { |row| npoints(row['geom']) }
     end
 
     it 'is drawn once the match is good enough' do
@@ -85,7 +85,7 @@ RSpec.describe Tracks::VectorTileQuery do
     end
 
     it 'is trusted earlier for imported files' do
-      snapped_track(0.5, import: create(:import, user:))
+      snapped_track(0.5, import_id: create(:import, user:).id)
 
       expect(corners).to eq([3])
     end
@@ -93,7 +93,7 @@ RSpec.describe Tracks::VectorTileQuery do
 
   it 'names the import a track came from, so the map can hide it' do
     import = create(:import, user:)
-    create_track_at([[10, 10], [2_000, 2_000]], import:)
+    create_track_at([[10, 10], [2_000, 2_000]], import_id: import.id)
     create_track_at([[10, 10], [3_000, 3_000]])
 
     expect(feature_rows(z: 10, x: 512, y: 511).map { |row| row['import_id'] }).to contain_exactly(import.id, nil)
@@ -306,11 +306,12 @@ RSpec.describe Tracks::VectorTileQuery do
       row = feature_rows(z: 10, x: 512, y: 511).first
       # Derived from the serializer, not hardcoded: tiles must track its scalar
       # contract so JS click/popup/animation flows stay source-agnostic. Array
-      # properties (mode_timeline, segments) cannot ride MVT — excluded.
+      # properties (mode_timeline, segments) cannot ride MVT — excluded, as is
+      # this fork's `matched`, which no map code reads.
       serialized = Tracks::GeojsonSerializer.new(user.tracks.first).call
       serializer_scalar_keys =
         serialized[:features].first[:properties].keys.map(&:to_s) -
-        %w[mode_timeline segments]
+        %w[mode_timeline segments matched]
 
       expect(row.keys).to match_array(serializer_scalar_keys + %w[start_timestamp end_timestamp geom])
       expect(row['start_at']).to match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
