@@ -52,7 +52,7 @@ cleanup() {
 }
 
 start_containers() { # source dir
-  local ruby
+  local ruby pg_ip
   ruby=$(<"$1/.ruby-version")
   cleanup
   docker network create "$NET" >/dev/null || return 1
@@ -66,10 +66,13 @@ start_containers() { # source dir
     --memory 512m redis:7-alpine sh -c \
     "for i in \$(seq 1 $SHARDS); do redis-server --port \$((6400+i)) --save '' --protected-mode no & done; wait" \
     >/dev/null || return 1
+  # By address: the specs answer every name lookup with a dummy address, so a
+  # second connection opened inside a spec would hang on a host name.
+  pg_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" dwci-pg) || return 1
   docker run -d --name "$APP" --network "$NET" --cgroup-parent ci.slice \
     --cpus "$CPUS" --memory 8g --security-opt no-new-privileges \
     -v "$1":/src:ro -v "dwci-gems-${ruby%.*}":/usr/local/bundle -e RAILS_ENV=test \
-    -e DATABASE_HOST=dwci-pg -e DATABASE_PORT=5432 \
+    -e DATABASE_HOST="$pg_ip" -e DATABASE_PORT=5432 \
     -e DATABASE_USERNAME=postgres -e DATABASE_PASSWORD=postgres \
     "ruby:$ruby" sleep infinity >/dev/null || return 1
   # Node as the image build takes it: Debian's own package is too old.
