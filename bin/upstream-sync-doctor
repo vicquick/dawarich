@@ -281,16 +281,13 @@ if want dsl-dupes; then
     [ -n "$hit" ] || continue
     bad "duplicate registration: $hit"; dupes=1
   done < <(
-    for f in $(git diff --name-only "$MB"...HEAD -- app/ 2>/dev/null | grep '\.rb$'); do
-      [ -f "$f" ] || continue
-      # Key on keyword + first argument only. The duplicate that actually bit us
-      # was `retry_on X, ... do |job, error|` alongside a bare `retry_on X, ...`:
-      # not identical lines, but the same registration — and the later one wins,
-      # silently discarding the first one's block.
-      grep -oE '^\s+(retry_on|discard_on|belongs_to|has_one|before_action|after_action|around_action|queue_as) +[:A-Za-z_][A-Za-z_:0-9]*' "$f" \
-        | sed -E 's/^\s+//' | sort | uniq -d \
-        | while read -r d; do [ -n "$d" ] && echo "$f: $d"; done
-    done
+    # Key on keyword + first argument only. The duplicate that actually bit us
+    # was `retry_on X, ... do |job, error|` alongside a bare `retry_on X, ...`:
+    # not identical lines, but the same registration — and the later one wins,
+    # silently discarding the first one's block.
+    git diff --name-only --diff-filter=d "$MB"...HEAD -- app/ 2>/dev/null | grep '\.rb$' \
+      | xargs -r grep -HoE '^\s+(retry_on|discard_on|belongs_to|has_one|before_action|after_action|around_action|queue_as) +[:A-Za-z_][A-Za-z_:0-9]*' \
+      | sed -E 's/:\s+/: /' | sort | uniq -d
   )
   [ "$dupes" -eq 0 ] && ok "no duplicated registrations"
 fi
@@ -302,23 +299,38 @@ fi
 if want stimulus; then
   hdr stimulus "every bound Stimulus target is declared"
   miss=0
-  while read -r pair; do
-    [ -n "$pair" ] || continue
-    ctrl=${pair%%|*}; name=${pair##*|}
-    # data-maps--maplibre-target -> app/javascript/controllers/maps/maplibre_controller.js
-    path="app/javascript/controllers/$(sed 's|--|/|g' <<<"$ctrl")_controller.js"
-    [ -f "$path" ] || continue
-    if ! grep -q 'static targets' "$path"; then
+  while IFS='|' read -r kind path name; do
+    case "$kind" in
       # No targets block at all: a no-op/stub controller kept only so an old
       # data-controller attribute still resolves. Undeclared targets there are
       # dead markup, not a silent feature break.
-      warn "$(basename "$path") declares no targets; view still binds '$name' (dead markup?)"
-      continue
-    fi
-    sed -n '/static targets = \[/,/\]/p' "$path" | grep -q "\"$name\"" \
-      || { bad "$path does not declare target '$name' (bound in a view)"; miss=1; }
-  done < <(grep -rhoE 'data-[a-z0-9-]+-target="[a-zA-Z]+"' app/views 2>/dev/null \
-             | sed -E 's/data-(.*)-target="(.*)"/\1|\2/' | sort -u)
+      stub) warn "$(basename "$path") declares no targets; view still binds '$name' (dead markup?)" ;;
+      missing)
+        if git diff --quiet "$UPSTREAM_REF" -- "$path" 2>/dev/null; then
+          warn "$path does not declare target '$name'; the same in upstream"
+        else
+          bad "$path does not declare target '$name' (bound in a view)"; miss=1
+        fi ;;
+    esac
+  done < <(python3 - <<'PY'
+import pathlib, re
+
+bound = set()
+for view in pathlib.Path("app/views").rglob("*"):
+    if view.is_file():
+        bound |= set(re.findall(r'data-([a-z0-9-]+)-target="([a-zA-Z]+)"', view.read_text(errors="ignore")))
+for controller, name in sorted(bound):
+    # data-maps--maplibre-target -> app/javascript/controllers/maps/maplibre_controller.js
+    path = pathlib.Path("app/javascript/controllers", controller.replace("--", "/") + "_controller.js")
+    if not path.is_file():
+        continue
+    declared = re.search(r"static targets = \[(.*?)\]", path.read_text(), re.S)
+    if not declared:
+        print(f"stub|{path}|{name}")
+    elif f'"{name}"' not in declared[1]:
+        print(f"missing|{path}|{name}")
+PY
+  )
   [ "$miss" -eq 0 ] && ok "all bound targets declared"
 fi
 

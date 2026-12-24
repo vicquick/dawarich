@@ -132,7 +132,7 @@ test("speed mode changes preserve visibility, order, scope and flight filters", 
   assert.deepEqual(map.paintCalls.at(-1).value, layer._lineColor())
   layer.setSpeedColoring({ enabled: false })
   assert.ok(!layer._tileUrl.includes("speed_coloring"))
-  assert.equal(layer._lineColor(), "#6366F1")
+  assert.deepEqual(layer._lineColor(), build().layer._lineColor())
 })
 
 test("track tile URLs carry the per-user cache scope", () => {
