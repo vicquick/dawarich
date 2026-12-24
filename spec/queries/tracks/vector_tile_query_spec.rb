@@ -60,6 +60,45 @@ RSpec.describe Tracks::VectorTileQuery do
     end
   end
 
+  describe 'the line snapped to real streets' do
+    def snapped_track(confidence, **attrs)
+      track = create_track_at([[10, 10], [2_000, 2_000]], **attrs)
+      track.update_columns(matched_path: linestring_wkt([[10, 10], [10, 2_000], [2_000, 2_000]]),
+                           matched_confidence: confidence)
+      track
+    end
+
+    def corners(z: 10, x: 512, y: 511)
+      feature_rows(z:, x:, y:).map { |row| npoints(row['geom']) }
+    end
+
+    it 'is drawn once the match is good enough' do
+      snapped_track(0.9)
+
+      expect(corners).to eq([3])
+    end
+
+    it 'gives way to the recorded line when the match is poor' do
+      snapped_track(0.5)
+
+      expect(corners).to eq([2])
+    end
+
+    it 'is trusted earlier for imported files' do
+      snapped_track(0.5, import: create(:import, user:))
+
+      expect(corners).to eq([3])
+    end
+  end
+
+  it 'names the import a track came from, so the map can hide it' do
+    import = create(:import, user:)
+    create_track_at([[10, 10], [2_000, 2_000]], import:)
+    create_track_at([[10, 10], [3_000, 3_000]])
+
+    expect(feature_rows(z: 10, x: 512, y: 511).map { |row| row['import_id'] }).to contain_exactly(import.id, nil)
+  end
+
   describe 'import-scoped geometry' do
     let(:selected_import) { create(:import, user:) }
     let(:other_import) { create(:import, user:) }

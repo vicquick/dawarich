@@ -41,30 +41,7 @@ function recordingMap() {
   }
 }
 
-class HtmlLabelManager {
-  constructor() {
-    this.features = []
-    this.visible = true
-  }
-
-  sync(features) {
-    this.features = features
-  }
-
-  setVisibility(visible) {
-    this.visible = visible
-  }
-
-  setOpacity(resolver) {
-    this.opacity = resolver
-  }
-
-  clear() {
-    this.features = []
-  }
-}
-
-const context = { BaseLayer, HtmlLabelManager }
+const context = { BaseLayer }
 vm.createContext(context)
 const source = (await readFile(layerPath, "utf8"))
   .replace(/^import .*\n/gm, "")
@@ -80,6 +57,8 @@ test("Places layer renders the Visit Radius boundary and center together", () =>
     "places-radius-fill",
     "places-radius-outline",
     "places",
+    "places-ring",
+    "places-labels",
   ])
   assert.equal(configs[0].type, "fill")
   assert.equal(configs[1].type, "line")
@@ -94,7 +73,7 @@ test("Place boundaries stay hidden until the boundaries toggle is on", () => {
   assert.equal(map.visibility["places-radius-fill"], "none")
   assert.equal(map.visibility["places-radius-outline"], "none")
   assert.equal(map.visibility.places, "visible")
-  assert.equal(layer.labels.visible, true)
+  assert.equal(map.visibility["places-labels"], "visible")
 
   layer.setBoundariesVisible(true)
   assert.equal(map.visibility["places-radius-fill"], "visible")
@@ -103,7 +82,7 @@ test("Place boundaries stay hidden until the boundaries toggle is on", () => {
   layer.hide()
   assert.equal(map.visibility["places-radius-fill"], "none")
   assert.equal(map.visibility.places, "none")
-  assert.equal(layer.labels.visible, false)
+  assert.equal(map.visibility["places-labels"], "none")
 })
 
 test("Place boundaries follow the saved toggle on first render", () => {
@@ -114,25 +93,13 @@ test("Place boundaries follow the saved toggle on first render", () => {
   assert.equal(map.visibility["places-radius-fill"], "visible")
 })
 
-test("Place labels are drawn once per Place, at its center", () => {
-  const layer = new context.PlacesLayer(recordingMap())
-  const boundary = {
-    type: "Feature",
-    geometry: { type: "Polygon", coordinates: [[[13.4, 52.5]]] },
-    properties: { id: 7, name: "Cafe", featureKind: "boundary" },
+test("Place labels and pins are drawn at the center only, not at the boundary", () => {
+  const configs = new context.PlacesLayer(recordingMap()).getLayerConfigs()
+  for (const id of ["places", "places-labels"]) {
+    const [, kind] = configs.find((config) => config.id === id).filter
+    assert.equal(evaluate(kind, { featureKind: "center" }), true)
+    assert.equal(evaluate(kind, { featureKind: "boundary" }), false)
   }
-  const center = {
-    type: "Feature",
-    geometry: { type: "Point", coordinates: [13.4, 52.5] },
-    properties: { id: 7, name: "Cafe", featureKind: "center" },
-  }
-
-  layer.update({ type: "FeatureCollection", features: [boundary, center] })
-
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(layer.labels.features)),
-    JSON.parse(JSON.stringify([center])),
-  )
 })
 
 function evaluate(expression, properties) {
@@ -141,8 +108,12 @@ function evaluate(expression, properties) {
   const value = (arg) => evaluate(arg, properties)
   if (operator === "get") return properties[args[0]]
   if (operator === "==") return value(args[0]) === value(args[1])
-  if (operator === "case")
-    return value(args[0]) ? value(args[1]) : value(args[2])
+  if (operator === "case") {
+    if (args.length === 1) return value(args[0])
+    return value(args[0])
+      ? value(args[1])
+      : value(args.length > 3 ? ["case", ...args.slice(2)] : args[2])
+  }
   if (operator === "coalesce")
     return args.map(value).find((item) => item != null)
   throw new Error(`Unexpected expression: ${operator}`)
@@ -171,6 +142,7 @@ test("archived places have muted centers, boundaries and labels even with geofen
   const configs = layer.getLayerConfigs()
   for (const [id, property] of [
     ["places", "circle-opacity"],
+    ["places-labels", "text-opacity"],
     ["places-radius-fill", "fill-opacity"],
     ["places-radius-outline", "line-opacity"],
   ]) {
@@ -181,6 +153,4 @@ test("archived places have muted centers, boundaries and labels even with geofen
     )
   }
   assert.equal(evaluate(configs[1].paint["line-color"], archived), "#94a3b8")
-  assert.equal(layer.labels.opacity({ properties: archived }), 0.5)
-  assert.equal(layer.labels.opacity({ properties: active }), 1)
 })

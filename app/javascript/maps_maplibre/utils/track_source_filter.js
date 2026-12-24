@@ -28,6 +28,10 @@ export function trackSourceFilter(hidden) {
   if (!hidden?.length) return null
   return [
     "!",
-    ["in", ["coalesce", ["get", "import_id"], LIVE_TRACKS], ["literal", hidden]],
+    [
+      "in",
+      ["coalesce", ["get", "import_id"], LIVE_TRACKS],
+      ["literal", hidden],
+    ],
   ]
 }

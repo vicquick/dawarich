@@ -15,6 +15,15 @@ const UNMASKED = new Set([
   "app/javascript/controllers/public_stat_map_controller.js#loadStaticHexagons",
   "app/javascript/maps_maplibre/services/location_search_service.js#fetchSuggestions",
   "app/javascript/controllers/maps/maplibre/family_manager.js#loadHistory",
+  // Searches: the user looks for one of their own places or an address.
+  "app/javascript/controllers/map_search_controller.js#searchSaved",
+  "app/javascript/controllers/map_search_controller.js#searchGeocoder",
+  "app/javascript/controllers/map_search_controller.js#loadShortcuts",
+  "app/javascript/controllers/place_sheet_controller.js#_epSaved",
+  "app/javascript/controllers/place_sheet_controller.js#_epGeo",
+  "app/javascript/controllers/saved_addresses_controller.js#search",
+  // Other people's street photos, not our API.
+  "app/javascript/controllers/maps/maplibre/street_view.js#_sequence",
 ])
 
 async function jsFiles(dir) {

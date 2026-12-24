@@ -472,7 +472,8 @@
 
       <!-- Timeline Feed Tab -->
       <div class="tab-content<%= ' active' if timeline_panel_open %>" data-tab-content="timeline-feed" data-map-panel-target="tabContent">
-        <div class="timeline-tab-content" data-controller="timeline-feed">
+        <div class="timeline-tab-content" data-controller="timeline-feed"
+             data-action="popstate@window->timeline-feed#showFromHistory">
           <%# ---------- Search and tags (the calendar lives in the period picker) ---------- %>
           <aside class="timeline-rail">
             <%# Search — filters the currently loaded day's visit rows by

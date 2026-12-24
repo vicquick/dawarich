@@ -17,6 +17,7 @@ const { PlacesManager } = await load(`
 `)
 const { DataLoader } = await load(`
   const createCircle = () => []
+  import { placeState } from "maps_maplibre/utils/place_state"
   const performanceMonitor = { mark() {}, measure() {} }
   const visitsToGeoJSON = () => ({ features: [] })
   ${strip(await read("controllers/maps/maplibre/data_loader.js"))}

@@ -11,15 +11,14 @@ const progressUrl = asModule(
   await read("maps_maplibre/utils/route_progress.js"),
 )
 const maplibreUrl = asModule(`
-  class Marker {
+  export class Marker {
     setLngLat() { return this }
     addTo() { return this }
     on() { return this }
     setDraggable(value) { this.draggable = value; return this }
     remove() {}
   }
-  class LngLatBounds { extend() { return this } }
-  export default { Marker, LngLatBounds }
+  export class LngLatBounds { extend() { return this } }
 `)
 const source = (await read("controllers/maps/maplibre/directions_manager.js"))
   .replace('"maplibre-gl"', JSON.stringify(maplibreUrl))

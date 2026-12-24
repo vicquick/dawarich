@@ -1,8 +1,9 @@
 // DirectionsManager — turn-by-turn routing on the Dawarich map via self-hosted
 // Valhalla (vicquick fork, "synthesize Dawarich + Atlas"). Self-contained:
 // click to set start/destination, draw the route, show distance/time + turns.
-import { apiHeaders } from "maps_maplibre/utils/api_headers"
+
 import * as maplibregl from "maplibre-gl"
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import {
   cumulativeDistances,
   legEnds,
@@ -211,21 +212,18 @@ export class DirectionsManager {
       if (e) e.style.display = "none"
     })
     try {
-      const res = await fetch(
-        `/api/v1/transit`,
-        {
-          method: "POST",
-          headers: apiHeaders(),
-          body: JSON.stringify({
-            from: this.start,
-            to: this.end,
-            ...(this.transitTime && {
-              time: this.transitTime.at.toISOString(),
-              arrive_by: this.transitTime.arriveBy,
-            }),
+      const res = await fetch(`/api/v1/transit`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({
+          from: this.start,
+          to: this.end,
+          ...(this.transitTime && {
+            time: this.transitTime.at.toISOString(),
+            arrive_by: this.transitTime.arriveBy,
           }),
-        },
-      )
+        }),
+      })
       if (request !== this._request) return
       if (res.status === 503 || res.status === 404) {
         this.setStatus("Public transport — not available yet")
@@ -1121,18 +1119,15 @@ export class DirectionsManager {
       this._startWhenReady ? "Starting as soon as the route is ready…" : status,
     )
     try {
-      const res = await fetch(
-        `/api/v1/directions`,
-        {
-          method: "POST",
-          headers: apiHeaders(),
-          body: JSON.stringify({
-            locations: this.orderedStops(),
-            costing: this.costing,
-            language: this.language,
-          }),
-        },
-      )
+      const res = await fetch(`/api/v1/directions`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({
+          locations: this.orderedStops(),
+          costing: this.costing,
+          language: this.language,
+        }),
+      })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         if (request !== this._request) return

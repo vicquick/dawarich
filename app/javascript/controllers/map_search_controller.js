@@ -358,9 +358,7 @@ export default class extends Controller {
 
   async searchSaved(q) {
     try {
-      const res = await fetch(
-        `/api/v1/places?q=${encodeURIComponent(q)}`,
-      )
+      const res = await fetch(`/api/v1/places?q=${encodeURIComponent(q)}`)
       if (!res.ok) return []
       const data = await res.json()
       return (Array.isArray(data) ? data : [])
@@ -919,9 +917,7 @@ export default class extends Controller {
   // Home/Work/Favourite saved places → empty-state shortcuts.
   async loadShortcuts() {
     try {
-      const res = await fetch(
-        `/api/v1/places?filter=tagged`,
-      )
+      const res = await fetch(`/api/v1/places?filter=tagged`)
       if (!res.ok) return
       const data = await res.json()
       const want = ["Home", "Work", "Favourite"]

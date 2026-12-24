@@ -18,7 +18,31 @@ touched by 29 of our commits and 92 of upstream's. The rebase conflicts on
 commit 1 of 184 and every resolution changes what the next one conflicts
 against. Hours of work, high risk of silently dropping a custom feature.
 
-## The approach that works: squash-and-replay
+## Since 2026-12-24: a real merge
+
+The 2026-12-24 sync (1.13.0 to 1.26.1, 236 commits here, 2,615 there) was a
+plain merge: `git -c merge.conflictstyle=diff3 merge --no-ff upstream/master`.
+Conflicts are resolved once per file, as with the patch below, and the history
+stays intact: the next sync starts from a true merge base, so git no longer
+reports what was already settled. 43 files conflicted.
+
+To keep that number low, our map code lives in files of its own and upstream's
+files carry only the calls into them:
+
+| ours | called from |
+|---|---|
+| `controllers/maps/maplibre/fork_startup.js` (start position, basemaps, locating) | `map_startup.js` |
+| `controllers/maps/maplibre/fork_features.js` (directions, weather, photos, ...) | `maplibre_controller.js` |
+| `controllers/maps/maplibre/fork_place_pins.js` (selected pin, place sheet) | `fork_features.js`, `event_handlers.js` |
+| `maps_maplibre/utils/track_source_filter.js`, `place_state.js` | `tracks_mvt_layer.js`, `data_loader.js` |
+| `models/concerns/road_snapped.rb` | `track.rb` |
+| `views/map/maplibre/_map_search`, `_layers_control`, `_layer_toggles`, `_place_sheet` | `_map.html.erb` |
+
+`config/routes.rb` defines `map_v2_path` as another name for `/map`, so
+upstream's views and specs need no edits. The root `Dockerfile` is generated:
+run `bin/fork-dockerfile` after a change to `docker/Dockerfile`.
+
+## The earlier approach: squash-and-replay
 
 Collapse the whole divergence into **one** patch and apply it to upstream's tip.
 Conflicts get resolved **once per file** instead of once per commit.
@@ -106,11 +130,11 @@ docker run -d --name dw-app --network dw-test \
   -e RAILS_ENV=test -e DATABASE_HOST=dw-pg -e DATABASE_PORT=5432 \
   -e DATABASE_USERNAME=postgres -e DATABASE_PASSWORD=postgres \
   -e DATABASE_NAME=dawarich_test -e REDIS_URL=redis://dw-redis:6379 \
-  ruby:3.4.9 sleep infinity
+  ruby:$(cat .ruby-version) sleep infinity
 
 docker exec dw-app sh -c "apt-get update -qq && \
   apt-get install -y -qq libpq-dev libvips shared-mime-info cmake build-essential"
-docker exec dw-app sh -c "gem install bundler -v 2.5.21 && bundle install --jobs 8"
+docker exec dw-app sh -c "bundle install --jobs 8"
 docker exec dw-app sh -c "bundle exec rails db:schema:load"
 docker exec dw-app sh -c "bundle exec rspec"
 ```
@@ -138,8 +162,7 @@ is immune because every run starts on a pristine database.
 residue until proven otherwise. Reload the schema and re-run before reading a
 single line of the code it points at.
 
-JS suite needs no container: `node --test spec/javascript/`. Run per-file — the
-directory-mode aggregate under-reports.
+The JS suite needs no container: `npm ci --ignore-scripts && npm test`.
 
 ### 5. Promote — and expect to deploy
 

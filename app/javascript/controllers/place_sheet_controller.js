@@ -1,5 +1,5 @@
-import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import { Controller } from "@hotwired/stimulus"
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import { searchBiasParams } from "maps_maplibre/utils/search_bias"
 import { attachSheetDrag } from "maps_maplibre/utils/sheet_drag"
 
@@ -431,9 +431,7 @@ export default class extends Controller {
   async persistTags(tagIds) {
     if (this.place.lat == null || this.place.lon == null) return null
     const saved = this.place.savedPlaceId
-    const url = saved
-      ? `/api/v1/places/${saved}`
-      : `/api/v1/places`
+    const url = saved ? `/api/v1/places/${saved}` : `/api/v1/places`
     try {
       const res = await fetch(url, {
         method: saved ? "PATCH" : "POST",
@@ -1069,9 +1067,7 @@ export default class extends Controller {
 
   async _epSaved(q) {
     try {
-      const r = await fetch(
-        `/api/v1/places?q=${encodeURIComponent(q)}`,
-      )
+      const r = await fetch(`/api/v1/places?q=${encodeURIComponent(q)}`)
       if (!r.ok) return []
       return (await r.json())
         .filter((p) => p.latitude != null)
@@ -1218,21 +1214,18 @@ export default class extends Controller {
         ? (this.titleTarget.textContent || "").trim() || this.place.name
         : this.place.name
     try {
-      const res = await fetch(
-        `/api/v1/places`,
-        {
-          method: "POST",
-          headers: apiHeaders(),
-          body: JSON.stringify({
-            place: {
-              name,
-              latitude: this.place.lat,
-              longitude: this.place.lon,
-              tag_ids: [this.starredTagIdValue],
-            },
-          }),
-        },
-      )
+      const res = await fetch(`/api/v1/places`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({
+          place: {
+            name,
+            latitude: this.place.lat,
+            longitude: this.place.lon,
+            tag_ids: [this.starredTagIdValue],
+          },
+        }),
+      })
       const btn = this.element.querySelector("[data-save-label]")
       if (btn) btn.textContent = res.ok ? "Saved ⭐" : "Save failed"
     } catch (e) {

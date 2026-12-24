@@ -18,7 +18,9 @@
   gap: 14px;
   padding: 10px 16px;
   color: inherit;
-  font: 16px/1.3 Georgia, serif;
+  font:
+    16px / 1.3 Georgia,
+    serif;
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -32,8 +34,10 @@
   background: var(--pp-cover);
   color: #e5c688;
   border-radius: 2px 5px 5px 2px;
-  box-shadow: inset 3px 0 #09262d, 1px 2px 2px #112c3544;
-  font: bold 9px/1 monospace;
+  box-shadow:
+    inset 3px 0 #09262d,
+    1px 2px 2px #112c3544;
+  font: bold 9px / 1 monospace;
   letter-spacing: 1px;
   transform: rotate(-6deg);
 }
@@ -41,21 +45,29 @@
 .wrapped-invitation__open {
   display: block;
   margin-top: 3px;
-  font: 500 13px/1.4 system-ui, sans-serif;
+  font:
+    500 13px / 1.4 system-ui,
+    sans-serif;
   color: #8d3526;
 }
 
-.wrapped-invitation a:hover .wrapped-invitation__open { text-decoration: underline; }
+.wrapped-invitation a:hover .wrapped-invitation__open {
+  text-decoration: underline;
+}
 
 .wrapped-invitation button {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  font: 22px/1 system-ui, sans-serif;
+  font:
+    22px / 1 system-ui,
+    sans-serif;
   cursor: pointer;
 }
 
-.wrapped-invitation button:hover { background: #13394212; }
+.wrapped-invitation button:hover {
+  background: #13394212;
+}
 
 .insights-header .wrapped-invitation {
   max-width: 100%;
@@ -72,17 +84,23 @@
   height: 20px;
 }
 
-.insights-header .wrapped-invitation__open { margin-top: 0; }
+.insights-header .wrapped-invitation__open {
+  margin-top: 0;
+}
 
 .map-toast-stack .wrapped-invitation {
   margin: 0 auto;
   max-width: 400px;
 }
 
-.toast-container--docked:not(:empty) + .wrapped-invitation { margin-top: 8px; }
+.toast-container--docked:not(:empty) + .wrapped-invitation {
+  margin-top: 8px;
+}
 
 @media (max-width: 768px) {
-  .map-toast-stack .wrapped-invitation__open { font-size: 12px; }
+  .map-toast-stack .wrapped-invitation__open {
+    font-size: 12px;
+  }
 
   .map-toast-stack .wrapped-invitation a {
     padding: 8px;
@@ -90,7 +108,9 @@
     font-size: 14px;
   }
 
-  .maps-maplibre-container.panel-open ~ .map-toast-stack .wrapped-invitation { display: none; }
+  .maps-maplibre-container.panel-open ~ .map-toast-stack .wrapped-invitation {
+    display: none;
+  }
 }
 
 @media (max-width: 420px) {
@@ -104,7 +124,9 @@
 
   .map-toast-stack .wrapped-invitation__open {
     margin: 0;
-    font: bold 14px/1.3 Georgia, serif;
+    font:
+      bold 14px / 1.3 Georgia,
+      serif;
     color: inherit;
   }
 }

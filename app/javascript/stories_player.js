@@ -11,18 +11,34 @@ const bundle = JSON.parse(document.getElementById("story-bundle").textContent)
 const cfg = bundle.config || {}
 const el = (id) => document.getElementById(id)
 
-const ACCENT = /^#[0-9a-fA-F]{6}$/.test(cfg.accent || "") ? cfg.accent : "#f97316"
+const ACCENT = /^#[0-9a-fA-F]{6}$/.test(cfg.accent || "")
+  ? cfg.accent
+  : "#f97316"
 document.documentElement.style.setProperty("--story-accent", ACCENT)
 
 const AUTO_DURATION = Math.min(200, Math.max(60, bundle.points.length / 14))
-const DURATION_S = Number(cfg.duration) > 0 ? Number(cfg.duration) : AUTO_DURATION
-const CAMERA = ["follow", "drone", "overview"].includes(cfg.camera) ? cfg.camera : "follow"
-const PHOTO_MODE = ["split", "full", "off"].includes(cfg.photo_mode) ? cfg.photo_mode : "split"
+const DURATION_S =
+  Number(cfg.duration) > 0 ? Number(cfg.duration) : AUTO_DURATION
+const CAMERA = ["follow", "drone", "overview"].includes(cfg.camera)
+  ? cfg.camera
+  : "follow"
+const PHOTO_MODE = ["split", "full", "off"].includes(cfg.photo_mode)
+  ? cfg.photo_mode
+  : "split"
 const SHOW_ELEV = cfg.show_elevation !== "off"
 const DAY_NIGHT = cfg.day_night !== "off"
 const TZ = Number(bundle.tz_offset) || 7200
 
-const state = { playing: false, exploring: false, progress: 0, speed: 1, started: false, raf: 0, lastTs: 0, photoIdx: -1 }
+const state = {
+  playing: false,
+  exploring: false,
+  progress: 0,
+  speed: 1,
+  started: false,
+  raf: 0,
+  lastTs: 0,
+  photoIdx: -1,
+}
 
 const P = bundle.points // [lon, lat, ele, t]
 const D = bundle.dist_km
@@ -30,8 +46,12 @@ const DAYS = bundle.days || []
 const N = P.length
 const totalKm = D[N - 1] || 0
 
-function idxAt(progress) { return Math.min(N - 1, Math.floor(progress * (N - 1))) }
-function lerp(a, b, t) { return a + (b - a) * t }
+function idxAt(progress) {
+  return Math.min(N - 1, Math.floor(progress * (N - 1)))
+}
+function lerp(a, b, t) {
+  return a + (b - a) * t
+}
 function posAt(progress) {
   const f = progress * (N - 1)
   const i = Math.min(N - 2, Math.floor(f))
@@ -41,8 +61,11 @@ function posAt(progress) {
 function bearingBetween(a, b) {
   const toRad = Math.PI / 180
   const y = Math.sin((b[0] - a[0]) * toRad) * Math.cos(b[1] * toRad)
-  const x = Math.cos(a[1] * toRad) * Math.sin(b[1] * toRad) -
-    Math.sin(a[1] * toRad) * Math.cos(b[1] * toRad) * Math.cos((b[0] - a[0]) * toRad)
+  const x =
+    Math.cos(a[1] * toRad) * Math.sin(b[1] * toRad) -
+    Math.sin(a[1] * toRad) *
+      Math.cos(b[1] * toRad) *
+      Math.cos((b[0] - a[0]) * toRad)
   return (Math.atan2(y, x) / toRad + 360) % 360
 }
 function hexToRgba(hex, a) {
@@ -51,7 +74,10 @@ function hexToRgba(hex, a) {
 }
 function dayColorAt(i) {
   let c = DAYS[0]?.color || ACCENT
-  for (const d of DAYS) { if (d.i <= i) c = d.color; else break }
+  for (const d of DAYS) {
+    if (d.i <= i) c = d.color
+    else break
+  }
   return c
 }
 
@@ -60,9 +86,17 @@ async function themeStyle() {
   if (cfg.theme === "satellite") {
     return {
       version: 8,
-      sources: { esri: { type: "raster", tileSize: 256, maxzoom: 19,
-        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-        attribution: "© Esri" } },
+      sources: {
+        esri: {
+          type: "raster",
+          tileSize: 256,
+          maxzoom: 19,
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          ],
+          attribution: "© Esri",
+        },
+      },
       layers: [{ id: "esri", type: "raster", source: "esri" }],
     }
   }
@@ -71,8 +105,14 @@ async function themeStyle() {
 }
 
 const bounds = P.reduce(
-  (b, p) => [[Math.min(b[0][0], p[0]), Math.min(b[0][1], p[1])], [Math.max(b[1][0], p[0]), Math.max(b[1][1], p[1])]],
-  [[Infinity, Infinity], [-Infinity, -Infinity]],
+  (b, p) => [
+    [Math.min(b[0][0], p[0]), Math.min(b[0][1], p[1])],
+    [Math.max(b[1][0], p[0]), Math.max(b[1][1], p[1])],
+  ],
+  [
+    [Infinity, Infinity],
+    [-Infinity, -Infinity],
+  ],
 )
 
 const map = new maplibregl.Map({
@@ -101,21 +141,36 @@ const START_PROGRESS = (() => {
 function applySplitPadding() {
   if (PHOTO_MODE !== "split") return
   const portrait = window.matchMedia("(max-aspect-ratio: 1/1)").matches
-  map.setPadding(portrait ? { top: Math.round(innerHeight * 0.34) } : { right: Math.round(innerWidth * 0.38) })
+  map.setPadding(
+    portrait
+      ? { top: Math.round(innerHeight * 0.34) }
+      : { right: Math.round(innerWidth * 0.38) },
+  )
 }
 applySplitPadding()
 window.addEventListener("resize", applySplitPadding)
 
-const line = { type: "Feature", geometry: { type: "LineString", coordinates: P.map((p) => [p[0], p[1]]) } }
+const line = {
+  type: "Feature",
+  geometry: { type: "LineString", coordinates: P.map((p) => [p[0], p[1]]) },
+}
 map.addSource("story-line", { type: "geojson", data: line, lineMetrics: true })
 map.addLayer({
-  id: "story-line-dim", type: "line", source: "story-line",
+  id: "story-line-dim",
+  type: "line",
+  source: "story-line",
   layout: { "line-cap": "round", "line-join": "round" },
-  paint: { "line-color": cfg.theme === "satellite" ? "#ffffff" : "#94a3b8", "line-width": 3, "line-opacity": 0.4 },
+  paint: {
+    "line-color": cfg.theme === "satellite" ? "#ffffff" : "#94a3b8",
+    "line-width": 3,
+    "line-opacity": 0.4,
+  },
 })
 // White casing under the coloured line — visibility on any basemap.
 map.addLayer({
-  id: "story-line-casing", type: "line", source: "story-line",
+  id: "story-line-casing",
+  type: "line",
+  source: "story-line",
   layout: { "line-cap": "round", "line-join": "round" },
   paint: {
     "line-color": "#ffffff",
@@ -126,16 +181,21 @@ map.addLayer({
 })
 if (cfg.line_style === "glow") {
   map.addLayer({
-    id: "story-line-glow", type: "line", source: "story-line",
+    id: "story-line-glow",
+    type: "line",
+    source: "story-line",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
       "line-width": ["interpolate", ["linear"], ["zoom"], 8, 16, 14, 24],
-      "line-blur": 12, "line-gradient": dayGradientAt(0, 0.5),
+      "line-blur": 12,
+      "line-gradient": dayGradientAt(0, 0.5),
     },
   })
 }
 map.addLayer({
-  id: "story-line-live", type: "line", source: "story-line",
+  id: "story-line-live",
+  type: "line",
+  source: "story-line",
   layout: { "line-cap": "round", "line-join": "round" },
   paint: {
     "line-width": ["interpolate", ["linear"], ["zoom"], 8, 6, 14, 9],
@@ -160,14 +220,23 @@ function dayGradientAt(prog, alpha = 1) {
   const expr = ["step", ["line-progress"]]
   expr.push(alpha === 1 ? stops[0][1] : hexToRgba(stops[0][1], alpha))
   for (let k = 1; k < stops.length; k++) {
-    expr.push(stops[k][0], alpha === 1 ? stops[k][1] : hexToRgba(stops[k][1], alpha))
+    expr.push(
+      stops[k][0],
+      alpha === 1 ? stops[k][1] : hexToRgba(stops[k][1], alpha),
+    )
   }
   expr.push(t, "rgba(0,0,0,0)")
   return expr
 }
 function casingGradientAt(prog) {
   const t = Math.max(0.0002, Math.min(0.9998, prog))
-  return ["step", ["line-progress"], "rgba(255,255,255,0.9)", t, "rgba(0,0,0,0)"]
+  return [
+    "step",
+    ["line-progress"],
+    "rgba(255,255,255,0.9)",
+    t,
+    "rgba(0,0,0,0)",
+  ]
 }
 
 // ---------- flags + caravan ----------
@@ -180,7 +249,9 @@ function flagMarker(svg, coords, cls) {
   inner.className = `story-flag ${cls}`
   inner.innerHTML = svg
   root.appendChild(inner)
-  new maplibregl.Marker({ element: root, anchor: "bottom" }).setLngLat(coords).addTo(map)
+  new maplibregl.Marker({ element: root, anchor: "bottom" })
+    .setLngLat(coords)
+    .addTo(map)
   return inner
 }
 const FLAG_START = `
@@ -192,7 +263,8 @@ const FLAG_END = (() => {
   let cells = ""
   for (let r = 0; r < 3; r++) {
     for (let c = 0; c < 4; c++) {
-      if ((r + c) % 2 === 0) cells += `<rect x="${6 + c * 7}" y="${5 + r * 4.6}" width="7" height="4.6" fill="#14161d"/>`
+      if ((r + c) % 2 === 0)
+        cells += `<rect x="${6 + c * 7}" y="${5 + r * 4.6}" width="7" height="4.6" fill="#14161d"/>`
     }
   }
   return `
@@ -202,7 +274,11 @@ const FLAG_END = (() => {
 </svg>`
 })()
 flagMarker(FLAG_START, [P[0][0], P[0][1]], "story-flag--start")
-const endFlag = flagMarker(FLAG_END, [P[N - 1][0], P[N - 1][1]], "story-flag--end")
+const endFlag = flagMarker(
+  FLAG_END,
+  [P[N - 1][0], P[N - 1][1]],
+  "story-flag--end",
+)
 
 // Four pack horses, walking. Legs swing, bodies bob, luggage sways; the whole
 // caravan flips to face the direction of travel.
@@ -228,8 +304,12 @@ const caravanEl = document.createElement("div")
 caravanEl.className = "story-caravan"
 caravanEl.innerHTML = HORSE + HORSE + HORSE + HORSE
 caravanRoot.appendChild(caravanEl)
-const caravan = new maplibregl.Marker({ element: caravanRoot, anchor: "center" })
-  .setLngLat([P[0][0], P[0][1]]).addTo(map)
+const caravan = new maplibregl.Marker({
+  element: caravanRoot,
+  anchor: "center",
+})
+  .setLngLat([P[0][0], P[0][1]])
+  .addTo(map)
 
 // Dust puffs at the hooves while walking.
 let dustTimer = 0
@@ -244,10 +324,15 @@ function startDust() {
     caravanEl.appendChild(p)
   }, 340)
 }
-function stopDust() { clearInterval(dustTimer) }
+function stopDust() {
+  clearInterval(dustTimer)
+}
 
 function updateCaravanFacing(prog) {
-  const b = bearingBetween(posAt(Math.max(0, prog - 0.002)), posAt(Math.min(1, prog + 0.002)))
+  const b = bearingBetween(
+    posAt(Math.max(0, prog - 0.002)),
+    posAt(Math.min(1, prog + 0.002)),
+  )
   // heading west-ish → flip so the horses walk forward
   caravanEl.classList.toggle("flip", b > 180)
   caravanEl.classList.toggle("walking", state.playing)
@@ -270,7 +355,10 @@ function updatePhotos(prog) {
   }
   if (k === state.photoIdx) return
   state.photoIdx = k
-  if (k < 0) { photoPanel.classList.remove("active"); return }
+  if (k < 0) {
+    photoPanel.classList.remove("active")
+    return
+  }
   photoPanel.classList.add("active")
   // crossfade: load into the hidden slide, then swap opacity
   const incoming = slideB
@@ -289,10 +377,15 @@ const skyEl = el("story-sky")
 const ambientEl = el("story-ambient")
 const sunEl = el("story-sun")
 const moonEl = el("story-moon")
-function journeyHour(prog) { return ((P[idxAt(prog)][3] + TZ) / 3600) % 24 }
+function journeyHour(prog) {
+  return ((P[idxAt(prog)][3] + TZ) / 3600) % 24
+}
 // Slide an orb along a screen-space arc; t01 is its 0→1 slot in the sky.
 function orbit(orb, t01, size) {
-  if (t01 <= 0 || t01 >= 1) { orb.style.opacity = "0"; return }
+  if (t01 <= 0 || t01 >= 1) {
+    orb.style.opacity = "0"
+    return
+  }
   const x = t01 * innerWidth - size / 2
   const y = (0.3 - Math.sin(Math.PI * t01) * 0.24) * innerHeight
   orb.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
@@ -302,10 +395,20 @@ function updateSky(prog) {
   if (!DAY_NIGHT) return
   const h = journeyHour(prog)
   // darkness 0 at 13:00, 1 at 01:00 — smooth cosine day curve
-  const darkness = Math.min(1, Math.max(0, (1 - Math.cos(((h - 1 + 24) % 24) / 24 * Math.PI * 2)) / 2) * 1.25 - 0.25)
-  const dusk = Math.max(0, 1 - Math.abs(h - 20.5) / 1.6) + Math.max(0, 1 - Math.abs(h - 5.5) / 1.6)
+  const darkness = Math.min(
+    1,
+    Math.max(0, (1 - Math.cos((((h - 1 + 24) % 24) / 24) * Math.PI * 2)) / 2) *
+      1.25 -
+      0.25,
+  )
+  const dusk =
+    Math.max(0, 1 - Math.abs(h - 20.5) / 1.6) +
+    Math.max(0, 1 - Math.abs(h - 5.5) / 1.6)
   skyEl.style.background = `linear-gradient(rgba(8,10,26,${(darkness * 0.55).toFixed(3)}), rgba(8,10,26,${(darkness * 0.35).toFixed(3)}))`
-  skyEl.style.boxShadow = dusk > 0.05 ? `inset 0 0 30vmax rgba(249,115,22,${(dusk * 0.28).toFixed(3)})` : "none"
+  skyEl.style.boxShadow =
+    dusk > 0.05
+      ? `inset 0 0 30vmax rgba(249,115,22,${(dusk * 0.28).toFixed(3)})`
+      : "none"
   el("story-stars").style.opacity = String(Math.max(0, darkness - 0.45) * 1.6)
   ambientEl.style.setProperty("--night", darkness.toFixed(3))
   orbit(sunEl, (h - 5.5) / 15, 64) //  5:30 → 20:30
@@ -323,7 +426,9 @@ setInterval(() => {
   f.style.top = `${6 + Math.random() * 22}vh`
   f.style.setProperty("--fly", `${9 + Math.random() * 6}s`)
   f.innerHTML = BIRD.repeat(3 + Math.floor(Math.random() * 3))
-  f.addEventListener("animationend", (e) => { if (e.target === f) f.remove() })
+  f.addEventListener("animationend", (e) => {
+    if (e.target === f) f.remove()
+  })
   ambientEl.appendChild(f)
 }, 8000)
 
@@ -332,7 +437,10 @@ const bannerEl = el("day-banner")
 let lastDayIdx = 0
 function dayIndexAt(i) {
   let k = 0
-  for (let d = 0; d < DAYS.length; d++) { if (DAYS[d].i <= i) k = d; else break }
+  for (let d = 0; d < DAYS.length; d++) {
+    if (DAYS[d].i <= i) k = d
+    else break
+  }
   return k
 }
 function updateDayBanner(prog) {
@@ -358,7 +466,10 @@ function celebrate() {
     c.style.background = colors[i % colors.length]
     c.style.setProperty("--dx", `${((Math.random() - 0.5) * 150).toFixed(0)}px`)
     c.style.setProperty("--dy", `${(-30 - Math.random() * 110).toFixed(0)}px`)
-    c.style.setProperty("--rot", `${((Math.random() - 0.5) * 560).toFixed(0)}deg`)
+    c.style.setProperty(
+      "--rot",
+      `${((Math.random() - 0.5) * 560).toFixed(0)}deg`,
+    )
     c.style.animationDelay = `${(Math.random() * 0.3).toFixed(2)}s`
     c.addEventListener("animationend", () => c.remove())
     endFlag.appendChild(c)
@@ -378,8 +489,10 @@ function gradeColor(g) {
 }
 function drawElevation(prog) {
   if (!SHOW_ELEV) return
-  const w = canvas.width = canvas.clientWidth * devicePixelRatio
-  const h = canvas.height = canvas.clientHeight * devicePixelRatio
+  const w = canvas.clientWidth * devicePixelRatio
+  const h = canvas.clientHeight * devicePixelRatio
+  canvas.width = w
+  canvas.height = h
   const eles = P.map((p) => p[2])
   const min = Math.min(...eles)
   const max = Math.max(...eles, min + 10)
@@ -410,7 +523,8 @@ function drawElevation(prog) {
   // cursor
   const i = idxAt(prog)
   ctx.beginPath()
-  ctx.moveTo(x(i), 0); ctx.lineTo(x(i), h)
+  ctx.moveTo(x(i), 0)
+  ctx.lineTo(x(i), h)
   ctx.strokeStyle = "rgba(255,255,255,0.7)"
   ctx.lineWidth = devicePixelRatio
   ctx.stroke()
@@ -422,11 +536,18 @@ function drawElevation(prog) {
 
 // ---------- audio ----------
 const audio = bundle.audio_url ? new Audio(bundle.audio_url) : null
-if (audio) { audio.loop = true; audio.preload = "auto" }
+if (audio) {
+  audio.loop = true
+  audio.preload = "auto"
+}
 
 // ---------- HUD / camera / timeline ----------
 function fmtClock(ts) {
-  return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })
+  return new Date(ts * 1000).toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  })
 }
 function updateHud(prog) {
   const i = idxAt(prog)
@@ -443,22 +564,44 @@ function updateCamera(prog) {
   const pos = posAt(prog)
   if (CAMERA === "drone") {
     camBearing = (camBearing + 0.06) % 360
-    map.jumpTo({ center: pos, zoom: Math.max(map.getZoom(), 12), bearing: camBearing, pitch: 60 })
+    map.jumpTo({
+      center: pos,
+      zoom: Math.max(map.getZoom(), 12),
+      bearing: camBearing,
+      pitch: 60,
+    })
     return
   }
   const ahead = posAt(Math.min(1, prog + 0.004))
   const target = bearingBetween(pos, ahead)
-  let diff = ((target - camBearing + 540) % 360) - 180
+  const diff = ((target - camBearing + 540) % 360) - 180
   camBearing = (camBearing + diff * 0.06 + 360) % 360
-  map.jumpTo({ center: pos, zoom: Math.max(map.getZoom(), 12.8), bearing: camBearing, pitch: 48 })
+  map.jumpTo({
+    center: pos,
+    zoom: Math.max(map.getZoom(), 12.8),
+    bearing: camBearing,
+    pitch: 48,
+  })
 }
 
 function applyProgress(prog, { moveCamera = true } = {}) {
   state.progress = Math.max(0, Math.min(1, prog))
-  map.setPaintProperty("story-line-live", "line-gradient", dayGradientAt(state.progress))
-  map.setPaintProperty("story-line-casing", "line-gradient", casingGradientAt(state.progress))
+  map.setPaintProperty(
+    "story-line-live",
+    "line-gradient",
+    dayGradientAt(state.progress),
+  )
+  map.setPaintProperty(
+    "story-line-casing",
+    "line-gradient",
+    casingGradientAt(state.progress),
+  )
   if (cfg.line_style === "glow" && map.getLayer("story-line-glow")) {
-    map.setPaintProperty("story-line-glow", "line-gradient", dayGradientAt(state.progress, 0.5))
+    map.setPaintProperty(
+      "story-line-glow",
+      "line-gradient",
+      dayGradientAt(state.progress, 0.5),
+    )
   }
   caravan.setLngLat(posAt(state.progress))
   updateCaravanFacing(state.progress)
@@ -492,10 +635,22 @@ function play() {
     lastDayIdx = -1 // fire the "Day 1" banner on first tick
     state.started = true
     if (CAMERA !== "overview") {
-      map.easeTo({ center: posAt(0), zoom: 13, pitch: CAMERA === "drone" ? 60 : 48, bearing: 0, duration: 2200 })
-      setTimeout(() => { state.raf = requestAnimationFrame(tick) }, 2100)
-    } else { state.raf = requestAnimationFrame(tick) }
-  } else { state.raf = requestAnimationFrame(tick) }
+      map.easeTo({
+        center: posAt(0),
+        zoom: 13,
+        pitch: CAMERA === "drone" ? 60 : 48,
+        bearing: 0,
+        duration: 2200,
+      })
+      setTimeout(() => {
+        state.raf = requestAnimationFrame(tick)
+      }, 2100)
+    } else {
+      state.raf = requestAnimationFrame(tick)
+    }
+  } else {
+    state.raf = requestAnimationFrame(tick)
+  }
   audio?.play?.().catch(() => {})
 }
 
@@ -512,14 +667,20 @@ function pause(finished = false) {
   }
 }
 
-el("btn-play").addEventListener("click", () => (state.playing ? pause() : play()))
+el("btn-play").addEventListener("click", () =>
+  state.playing ? pause() : play(),
+)
 el("story-scrub").addEventListener("input", (e) => {
   const wasPlaying = state.playing
   state.playing = false
   cancelAnimationFrame(state.raf)
   applyProgress(Number(e.target.value) / 1000)
   if (CAMERA !== "overview") updateCamera(state.progress)
-  if (wasPlaying) { state.playing = true; state.lastTs = 0; state.raf = requestAnimationFrame(tick) }
+  if (wasPlaying) {
+    state.playing = true
+    state.lastTs = 0
+    state.raf = requestAnimationFrame(tick)
+  }
 })
 el("btn-speed").addEventListener("click", (e) => {
   state.speed = state.speed >= 4 ? 1 : state.speed * 2
@@ -558,7 +719,9 @@ if (bundle.photos.length) {
     },
   })
   map.addLayer({
-    id: "story-photo-pins", type: "circle", source: "story-photo-pins",
+    id: "story-photo-pins",
+    type: "circle",
+    source: "story-photo-pins",
     layout: { visibility: "none" }, // only in explore mode
     paint: {
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 7],
@@ -573,15 +736,23 @@ if (bundle.photos.length) {
 // ---- bottom-sheet investigate card ----
 const sheet = el("investigate-sheet")
 function haversineKm(a, b) {
-  const rad = Math.PI / 180, dlat = (b[1] - a[1]) * rad, dlon = (b[0] - a[0]) * rad
-  const h = Math.sin(dlat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dlon / 2) ** 2
+  const rad = Math.PI / 180,
+    dlat = (b[1] - a[1]) * rad,
+    dlon = (b[0] - a[0]) * rad
+  const h =
+    Math.sin(dlat / 2) ** 2 +
+    Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dlon / 2) ** 2
   return 2 * 6371 * Math.asin(Math.sqrt(h))
 }
 function nearestIndexTo(lngLat) {
-  let best = 0, bestD = Infinity
+  let best = 0,
+    bestD = Infinity
   for (let i = 0; i < N; i++) {
     const d = haversineKm([P[i][0], P[i][1]], [lngLat.lng, lngLat.lat])
-    if (d < bestD) { bestD = d; best = i }
+    if (d < bestD) {
+      bestD = d
+      best = i
+    }
   }
   return best
 }
@@ -589,12 +760,19 @@ function openSheet(html) {
   sheet.innerHTML = html
   sheet.classList.add("open")
 }
-function closeSheet() { sheet.classList.remove("open") }
+function closeSheet() {
+  sheet.classList.remove("open")
+}
 function pointCardHTML(i, photoK = null) {
   const day = dayIndexAt(i) + 1
   const col = dayColorAt(i)
-  const dateStr = new Date(P[i][3] * 1000).toLocaleString(undefined,
-    { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+  const dateStr = new Date(P[i][3] * 1000).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  })
   const photo = photoK != null ? bundle.photos[photoK] : null
   return `
     <button class="sheet-x" aria-label="Close">✕</button>
@@ -620,11 +798,16 @@ investigateEl.className = "story-puck"
 const investigateMarker = new maplibregl.Marker({ element: investigateEl })
 
 sheet.addEventListener("click", (e) => {
-  if (e.target.closest(".sheet-x")) { closeSheet(); investigateMarker.remove(); return }
+  if (e.target.closest(".sheet-x")) {
+    closeSheet()
+    investigateMarker.remove()
+    return
+  }
   const jump = e.target.closest(".sheet-jump")
   if (jump) {
     const i = Number(jump.dataset.i)
-    closeSheet(); investigateMarker.remove()
+    closeSheet()
+    investigateMarker.remove()
     resumePlaybackFrom(i / (N - 1))
   }
 })
@@ -635,29 +818,43 @@ if (bundle.photos.length) {
     const k = e.features[0].properties.k
     investigateAt(bundle.photos[k].idx, k)
   })
-  map.on("mouseenter", "story-photo-pins", () => { map.getCanvas().style.cursor = "pointer" })
-  map.on("mouseleave", "story-photo-pins", () => { map.getCanvas().style.cursor = "" })
+  map.on("mouseenter", "story-photo-pins", () => {
+    map.getCanvas().style.cursor = "pointer"
+  })
+  map.on("mouseleave", "story-photo-pins", () => {
+    map.getCanvas().style.cursor = ""
+  })
 }
 // click the trail (or anywhere, in explore) → nearest point card
 map.on("click", (e) => {
   if (!state.exploring) return
-  if (map.queryRenderedFeatures(e.point, { layers: ["story-photo-pins"] }).length) return
+  if (
+    map.queryRenderedFeatures(e.point, { layers: ["story-photo-pins"] }).length
+  )
+    return
   investigateAt(nearestIndexTo(e.lngLat))
 })
 
 // ---- day legend / jump strip ----
 const legend = el("story-legend")
 function buildLegend() {
-  legend.querySelector(".legend-days").innerHTML = DAYS.map((d, k) => `
+  legend.querySelector(".legend-days").innerHTML = DAYS.map(
+    (d, k) => `
     <button class="legend-day" data-prog="${d.i / (N - 1)}">
       <span class="legend-swatch" style="background:${d.color}"></span>
       <span class="legend-label">Day ${k + 1}<small>${d.label}</small></span>
-    </button>`).join("")
+    </button>`,
+  ).join("")
 }
 buildLegend()
 legend.addEventListener("click", (e) => {
   const day = e.target.closest(".legend-day")
-  if (day) { closeSheet(); investigateMarker.remove(); resumePlaybackFrom(Number(day.dataset.prog)); return }
+  if (day) {
+    closeSheet()
+    investigateMarker.remove()
+    resumePlaybackFrom(Number(day.dataset.prog))
+    return
+  }
   if (e.target.closest("[data-legend-close]")) toggleLegend(false)
 })
 function toggleLegend(show) {
@@ -667,9 +864,14 @@ function toggleLegend(show) {
 const pinToggle = el("legend-pins")
 if (pinToggle) {
   if (!bundle.photos.length) pinToggle.closest(".legend-row")?.remove()
-  else pinToggle.addEventListener("change", () => {
-    map.setLayoutProperty("story-photo-pins", "visibility", pinToggle.checked ? "visible" : "none")
-  })
+  else
+    pinToggle.addEventListener("change", () => {
+      map.setLayoutProperty(
+        "story-photo-pins",
+        "visibility",
+        pinToggle.checked ? "visible" : "none",
+      )
+    })
 }
 
 // ---- mode transitions ----
@@ -693,24 +895,36 @@ function exitExplore() {
   state.exploring = false
   document.body.classList.remove("exploring")
   toggleLegend(false)
-  closeSheet(); investigateMarker.remove()
-  if (bundle.photos.length) map.setLayoutProperty("story-photo-pins", "visibility", "none")
+  closeSheet()
+  investigateMarker.remove()
+  if (bundle.photos.length)
+    map.setLayoutProperty("story-photo-pins", "visibility", "none")
 }
 function resumePlaybackFrom(prog) {
   exitExplore()
   state.progress = Math.max(0, Math.min(0.9999, prog))
   // glide the camera back onto the cinematic path, THEN roll the film
   const pos = posAt(state.progress)
-  map.easeTo({ center: pos, zoom: Math.max(map.getZoom(), 12.8), pitch: CAMERA === "drone" ? 60 : 48, duration: 900 })
-  map.once("moveend", () => { if (!state.exploring) play() })
+  map.easeTo({
+    center: pos,
+    zoom: Math.max(map.getZoom(), 12.8),
+    pitch: CAMERA === "drone" ? 60 : 48,
+    duration: 900,
+  })
+  map.once("moveend", () => {
+    if (!state.exploring) play()
+  })
 }
-
 // auto-pause the moment the viewer grabs the map during playback
-;["dragstart", "rotatestart", "pitchstart", "zoomstart"].forEach((ev) =>
-  map.on(ev, (e) => { if (e.originalEvent && state.playing) enterExplore() }))
+for (const ev of ["dragstart", "rotatestart", "pitchstart", "zoomstart"])
+  map.on(ev, (e) => {
+    if (e.originalEvent && state.playing) enterExplore()
+  })
 
 // explore/resume button + legend button
-el("btn-explore").addEventListener("click", () => (state.exploring ? resumePlaybackFrom(state.progress) : enterExplore()))
+el("btn-explore").addEventListener("click", () =>
+  state.exploring ? resumePlaybackFrom(state.progress) : enterExplore(),
+)
 el("btn-legend").addEventListener("click", () => toggleLegend())
 
 applyProgress(START_PROGRESS, { moveCamera: false })

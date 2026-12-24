@@ -1,5 +1,5 @@
-import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import { Controller } from "@hotwired/stimulus"
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
 
 // Settings → Saved addresses (vicquick fork).
 //
@@ -37,7 +37,10 @@ export default class extends Controller {
     const row = input.closest("[data-saved-addresses-target='row']")
     const ul = row.querySelector("[data-saved-addresses-target='results']")
     if (this._debounce) clearTimeout(this._debounce)
-    if (q.length < 3) { ul.classList.add("hidden"); return }
+    if (q.length < 3) {
+      ul.classList.add("hidden")
+      return
+    }
     this._debounce = setTimeout(async () => {
       try {
         const res = await fetch(
@@ -48,20 +51,29 @@ export default class extends Controller {
         const list = (data.suggestions || [])
           .filter((s) => s.coordinates?.[0] != null)
           .slice(0, 6)
-        if (!list.length) { ul.classList.add("hidden"); return }
+        if (!list.length) {
+          ul.classList.add("hidden")
+          return
+        }
         ul.innerHTML = list
           .map(
-            (s, i) => `<li><button type="button" class="w-full text-left px-3 py-2 text-xs hover:bg-base-200" data-i="${i}">
+            (
+              s,
+              i,
+            ) => `<li><button type="button" class="w-full text-left px-3 py-2 text-xs hover:bg-base-200" data-i="${i}">
               <span class="font-medium">${this.esc(s.name || "")}</span>
               <span class="opacity-60 block truncate">${this.esc(s.address || "")}</span>
             </button></li>`,
           )
           .join("")
         ul.classList.remove("hidden")
-        ul.querySelectorAll("button").forEach((btn) =>
-          btn.addEventListener("click", () => this.pick(row, list[Number(btn.dataset.i)])),
-        )
-      } catch (_) { /* keep quiet — settings must never break the map */ }
+        for (const btn of ul.querySelectorAll("button"))
+          btn.addEventListener("click", () =>
+            this.pick(row, list[Number(btn.dataset.i)]),
+          )
+      } catch (_) {
+        /* keep quiet — settings must never break the map */
+      }
     }, 250)
   }
 
@@ -76,9 +88,7 @@ export default class extends Controller {
         tag_ids: [tagId],
       },
     }
-    const url = placeId
-      ? `/api/v1/places/${placeId}`
-      : `/api/v1/places`
+    const url = placeId ? `/api/v1/places/${placeId}` : `/api/v1/places`
     try {
       const res = await fetch(url, {
         method: placeId ? "PATCH" : "POST",
@@ -92,8 +102,14 @@ export default class extends Controller {
       if (cur) cur.textContent = body.place.name
       row.querySelector("[data-saved-addresses-target='input']").value = ""
       this.hideAllResults()
-      try { window.dawarichUpsertPlace?.(data) } catch (_) { /* next load */ }
-    } catch (_) { /* noop */ }
+      try {
+        window.dawarichUpsertPlace?.(data)
+      } catch (_) {
+        /* next load */
+      }
+    } catch (_) {
+      /* noop */
+    }
   }
 
   async clear(event) {
@@ -111,12 +127,22 @@ export default class extends Controller {
       const cur = row.querySelector("[data-saved-addresses-target='current']")
       if (cur) cur.textContent = "Not set"
       event.target.remove()
-    } catch (_) { /* noop */ }
+    } catch (_) {
+      /* noop */
+    }
   }
 
   esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-    })[c])
+    return String(s).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    )
   }
 }

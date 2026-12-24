@@ -24,9 +24,18 @@ function stripDwdFurniture(imageData) {
   const d = imageData.data
   for (let i = 0; i < d.length; i += 4) {
     if (d[i + 3] === 0) continue
-    const r = d[i], g = d[i + 1], b = d[i + 2]
+    const r = d[i],
+      g = d[i + 1],
+      b = d[i + 2]
     // grey coverage wash
-    if (Math.abs(r - 126) < 8 && Math.abs(g - 126) < 8 && Math.abs(b - 126) < 8) { d[i + 3] = 0; continue }
+    if (
+      Math.abs(r - 126) < 8 &&
+      Math.abs(g - 126) < 8 &&
+      Math.abs(b - 126) < 8
+    ) {
+      d[i + 3] = 0
+      continue
+    }
     // magenta range ring, including its antialiased fringe
     if (r > 200 && b > 200 && g < 90) d[i + 3] = 0
   }
@@ -68,11 +77,17 @@ export class WeatherManager {
     this._ui = null
   }
 
-  isOn() { return this._on }
+  isOn() {
+    return this._on
+  }
 
   async toggle() {
     this._on = !this._on
-    if (this._on) { await this._show() } else { this._hide() }
+    if (this._on) {
+      await this._show()
+    } else {
+      this._hide()
+    }
     return this._on
   }
 
@@ -81,7 +96,10 @@ export class WeatherManager {
     registerCleanProtocol()
 
     const ok = await this._loadFrames()
-    if (!ok) { this._on = false; return }
+    if (!ok) {
+      this._on = false
+      return
+    }
 
     // Start on the most recent observed frame — not the end of the forecast.
     const lastObserved = this._frames.map((f) => f.forecast).lastIndexOf(false)
@@ -97,10 +115,15 @@ export class WeatherManager {
       maxzoom: this._meta.maxzoom || 8,
       attribution: this._meta.attribution,
     })
-    this.map.addLayer({
-      id: LAYER, type: "raster", source: SRC,
-      paint: { "raster-opacity": 0.62, "raster-fade-duration": 250 },
-    }, this._firstSymbolId())
+    this.map.addLayer(
+      {
+        id: LAYER,
+        type: "raster",
+        source: SRC,
+        paint: { "raster-opacity": 0.62, "raster-fade-duration": 250 },
+      },
+      this._firstSymbolId(),
+    )
 
     this._buildUI()
     this._syncUI()
@@ -113,7 +136,10 @@ export class WeatherManager {
 
   _hide() {
     this.pause()
-    if (this._onMove) { this.map?.off("moveend", this._onMove); this._onMove = null }
+    if (this._onMove) {
+      this.map?.off("moveend", this._onMove)
+      this._onMove = null
+    }
     this._removeLayerSource()
     this._destroyUI()
   }
@@ -121,8 +147,10 @@ export class WeatherManager {
   async _loadFrames() {
     const c = this.map.getCenter()
     try {
-      const res = await fetch(`/api/v1/weather/frames?lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}` +
-        ``)
+      const res = await fetch(
+        `/api/v1/weather/frames?lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}` +
+          ``,
+      )
       if (!res.ok) return false
       const j = await res.json()
       if (!j.frames?.length) return false
@@ -156,7 +184,8 @@ export class WeatherManager {
   }
 
   _tileUrl(frame) {
-    const base = `/api/v1/weather/tile?src=${this._meta.source}&t=${encodeURIComponent(frame.t)}` +
+    const base =
+      `/api/v1/weather/tile?src=${this._meta.source}&t=${encodeURIComponent(frame.t)}` +
       `&z={z}&x={x}&y={y}`
     return this._meta.needs_cleanup ? `${CLEAN_PROTO}://${base}` : base
   }
@@ -192,11 +221,16 @@ export class WeatherManager {
   }
 
   pause() {
-    if (this._timer) { clearInterval(this._timer); this._timer = null }
+    if (this._timer) {
+      clearInterval(this._timer)
+      this._timer = null
+    }
     this._ui?.classList.remove("wx--playing")
   }
 
-  togglePlay() { this._timer ? this.pause() : this.play() }
+  togglePlay() {
+    this._timer ? this.pause() : this.play()
+  }
 
   // -- UI -------------------------------------------------------------------
 
@@ -213,7 +247,10 @@ export class WeatherManager {
     el.className = "wx"
     // Where "now" sits on the track, so the forecast half can be shaded.
     const firstForecast = this._frames.findIndex((f) => f.forecast)
-    const nowPct = firstForecast < 0 ? 100 : (firstForecast / (this._frames.length - 1)) * 100
+    const nowPct =
+      firstForecast < 0
+        ? 100
+        : (firstForecast / (this._frames.length - 1)) * 100
 
     el.innerHTML = `
       <button type="button" class="wx__play" aria-label="Play radar animation">
@@ -235,23 +272,34 @@ export class WeatherManager {
         <span class="wx__state"></span>
       </div>`
 
-    const container = document.getElementById("maps-maplibre-container") || document.body
+    const container =
+      document.getElementById("maps-maplibre-container") || document.body
     container.appendChild(el)
     this._ui = el
 
-    el.querySelector(".wx__play").addEventListener("click", () => this.togglePlay())
+    el.querySelector(".wx__play").addEventListener("click", () =>
+      this.togglePlay(),
+    )
     const range = el.querySelector(".wx__range")
-    range.addEventListener("input", (e) => { this.pause(); this.seek(Number(e.target.value)) })
+    range.addEventListener("input", (e) => {
+      this.pause()
+      this.seek(Number(e.target.value))
+    })
     this._range = range
   }
 
   _syncUI() {
     if (!this._ui || !this._frames.length) return
     const f = this._frames[this._i]
-    if (this._range && Number(this._range.value) !== this._i) this._range.value = String(this._i)
+    if (this._range && Number(this._range.value) !== this._i)
+      this._range.value = String(this._i)
     this._ui.querySelector(".wx__time").textContent = this._label(f)
     const state = this._ui.querySelector(".wx__state")
-    state.textContent = f.forecast ? "forecast" : (this._i === this._frames.map((x) => x.forecast).lastIndexOf(false) ? "now" : "observed")
+    state.textContent = f.forecast
+      ? "forecast"
+      : this._i === this._frames.map((x) => x.forecast).lastIndexOf(false)
+        ? "now"
+        : "observed"
     this._ui.classList.toggle("wx--forecast", !!f.forecast)
   }
 

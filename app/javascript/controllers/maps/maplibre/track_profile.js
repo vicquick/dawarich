@@ -11,8 +11,11 @@ import * as maplibregl from "maplibre-gl"
 const R = 6371000
 const rad = Math.PI / 180
 function haversine(a, b, c, d) {
-  const dlat = (c - a) * rad, dlon = (d - b) * rad
-  const x = Math.sin(dlat / 2) ** 2 + Math.cos(a * rad) * Math.cos(c * rad) * Math.sin(dlon / 2) ** 2
+  const dlat = (c - a) * rad,
+    dlon = (d - b) * rad
+  const x =
+    Math.sin(dlat / 2) ** 2 +
+    Math.cos(a * rad) * Math.cos(c * rad) * Math.sin(dlon / 2) ** 2
   return 2 * R * Math.asin(Math.sqrt(x))
 }
 
@@ -32,7 +35,13 @@ export class TrackProfileManager {
     if (!container) return
     container.classList.toggle("tp-docked", on)
     // Let the CSS height transition run, then tell MapLibre its canvas moved.
-    const resize = () => { try { this.map?.resize() } catch (_) { /* noop */ } }
+    const resize = () => {
+      try {
+        this.map?.resize()
+      } catch (_) {
+        /* noop */
+      }
+    }
     resize()
     clearTimeout(this._resizeT)
     this._resizeT = setTimeout(resize, 280)
@@ -46,9 +55,13 @@ export class TrackProfileManager {
     this._body.innerHTML = `<div class="tp__loading">Loading elevation…</div>`
     let pts = []
     try {
-      const res = await fetch(`/api/v1/tracks/${encodeURIComponent(trackId)}/points`)
+      const res = await fetch(
+        `/api/v1/tracks/${encodeURIComponent(trackId)}/points?mask_privacy_zones=true`,
+      )
       if (res.ok) pts = await res.json()
-    } catch (_) { /* noop */ }
+    } catch (_) {
+      /* noop */
+    }
     const prof = this._build(Array.isArray(pts) ? pts : [])
     this._prof = prof
     if (!prof || prof.P.length < 2) {
@@ -68,11 +81,14 @@ export class TrackProfileManager {
   // --- data ---
   _build(points) {
     const P = []
-    let dist = 0, prev = null
+    let dist = 0,
+      prev = null
     for (const p of points) {
-      const lat = parseFloat(p.latitude), lon = parseFloat(p.longitude)
+      const lat = parseFloat(p.latitude),
+        lon = parseFloat(p.longitude)
       if (!isFinite(lat) || !isFinite(lon)) continue
-      const ele = (p.altitude != null && p.altitude !== "") ? parseFloat(p.altitude) : null
+      const ele =
+        p.altitude != null && p.altitude !== "" ? parseFloat(p.altitude) : null
       const t = Number(p.timestamp) || null
       if (prev) dist += haversine(prev.lat, prev.lon, lat, lon)
       P.push({ lat, lon, d: dist, ele, t, spd: null })
@@ -83,27 +99,37 @@ export class TrackProfileManager {
     // Measure across ±k samples so it reads like a real pace curve.
     const k = Math.max(4, Math.round(P.length / 150))
     for (let i = 0; i < P.length; i++) {
-      const a = P[Math.max(0, i - k)], b = P[Math.min(P.length - 1, i + k)]
+      const a = P[Math.max(0, i - k)],
+        b = P[Math.min(P.length - 1, i + k)]
       const dt = (b.t || 0) - (a.t || 0)
       P[i].spdS = dt > 0 ? ((b.d - a.d) / dt) * 3.6 : null
     }
     // Grade (%) over the same window — drives the Komoot-style colouring.
     for (let i = 0; i < P.length; i++) {
-      const a = P[Math.max(0, i - k)], b = P[Math.min(P.length - 1, i + k)]
+      const a = P[Math.max(0, i - k)],
+        b = P[Math.min(P.length - 1, i + k)]
       const dd = b.d - a.d
-      P[i].grade = dd > 1 && a.ele != null && b.ele != null ? ((b.ele - a.ele) / dd) * 100 : 0
+      P[i].grade =
+        dd > 1 && a.ele != null && b.ele != null
+          ? ((b.ele - a.ele) / dd) * 100
+          : 0
     }
-    let asc = 0, desc = 0
+    let asc = 0,
+      desc = 0
     for (let i = 1; i < P.length; i++) {
       if (P[i].ele != null && P[i - 1].ele != null) {
         const dz = P[i].ele - P[i - 1].ele
-        dz > 0 ? (asc += dz) : (desc -= dz)
+        if (dz > 0) asc += dz
+        else desc -= dz
       }
     }
     const eles = P.map((p) => p.ele).filter((v) => v != null)
     const spds = P.map((p) => p.spdS).filter((v) => v != null)
     return {
-      P, distM: dist, asc: Math.round(asc), desc: Math.round(desc),
+      P,
+      distM: dist,
+      asc: Math.round(asc),
+      desc: Math.round(desc),
       minE: eles.length ? Math.min(...eles) : null,
       maxE: eles.length ? Math.max(...eles) : null,
       maxV: spds.length ? Math.max(...spds) : null,
@@ -114,18 +140,27 @@ export class TrackProfileManager {
   // --- render ---
   _render(prof) {
     const km = (prof.distM / 1000).toFixed(1)
-    const stat = (label, val) => `<div class="tp__stat"><span>${val}</span><label>${label}</label></div>`
+    const stat = (label, val) =>
+      `<div class="tp__stat"><span>${val}</span><label>${label}</label></div>`
     const stats = [
       stat("Distance", `${km} km`),
       prof.hasEle ? stat("Ascent", `▲ ${prof.asc} m`) : "",
       prof.hasEle ? stat("Descent", `▼ ${prof.desc} m`) : "",
-      prof.hasEle ? stat("Range", `${Math.round(prof.minE)}–${Math.round(prof.maxE)} m`) : "",
-      prof.maxV != null ? stat("Top speed", `${Math.round(prof.maxV)} km/h`) : "",
+      prof.hasEle
+        ? stat("Range", `${Math.round(prof.minE)}–${Math.round(prof.maxE)} m`)
+        : "",
+      prof.maxV != null
+        ? stat("Top speed", `${Math.round(prof.maxV)} km/h`)
+        : "",
     ].join("")
     // Speed is off by default: on a hike it's mostly GPS jitter and it fights
     // the elevation curve for attention (OrganicMaps shows elevation alone).
     let showSpeed = false
-    try { showSpeed = localStorage.getItem("dawarichTrackSpeed") === "1" } catch (_) { /* noop */ }
+    try {
+      showSpeed = localStorage.getItem("dawarichTrackSpeed") === "1"
+    } catch (_) {
+      /* noop */
+    }
     this._body.innerHTML = `
       <div class="tp__head">
         <div class="tp__stats">${stats}</div>
@@ -135,21 +170,30 @@ export class TrackProfileManager {
         </div>
       </div>
       <div class="tp__chart${showSpeed ? "" : " tp--nospeed"}"></div>`
-    this._body.querySelector(".tp__close").addEventListener("click", () => this.close())
+    this._body
+      .querySelector(".tp__close")
+      .addEventListener("click", () => this.close())
     const speedBtn = this._body.querySelector("[data-speed-toggle]")
     if (speedBtn) {
       speedBtn.addEventListener("click", () => {
         const chart = this._body.querySelector(".tp__chart")
         const on = chart.classList.toggle("tp--nospeed") === false
         speedBtn.classList.toggle("tp__chip--on", on)
-        try { localStorage.setItem("dawarichTrackSpeed", on ? "1" : "0") } catch (_) { /* noop */ }
+        try {
+          localStorage.setItem("dawarichTrackSpeed", on ? "1" : "0")
+        } catch (_) {
+          /* noop */
+        }
       })
     }
     this._drawChart(this._body.querySelector(".tp__chart"), prof)
   }
 
   _drawChart(host, prof) {
-    const W = Math.max(280, host.clientWidth || 320), H = 104, padB = 4, padT = 8
+    const W = Math.max(280, host.clientWidth || 320),
+      H = 104,
+      padB = 4,
+      padT = 8
     const total = prof.distM || 1
     const eMin = prof.hasEle ? prof.minE : 0
     const eSpan = prof.hasEle ? Math.max(1, prof.maxE - prof.minE) : 1
@@ -163,13 +207,18 @@ export class TrackProfileManager {
     const S = prof.P.filter((_, i) => i % step === 0 || i === prof.P.length - 1)
 
     // elevation line + area
-    let eLine = "", ePrev = false
+    let eLine = "",
+      ePrev = false
     for (const p of S) {
-      if (p.ele == null) { ePrev = false; continue }
+      if (p.ele == null) {
+        ePrev = false
+        continue
+      }
       eLine += `${ePrev ? "L" : "M"}${x(p.d).toFixed(1)},${yE(p.ele).toFixed(1)} `
       ePrev = true
     }
-    const first = S.find((p) => p.ele != null), last = [...S].reverse().find((p) => p.ele != null)
+    const first = S.find((p) => p.ele != null),
+      last = [...S].reverse().find((p) => p.ele != null)
     const eArea = prof.hasEle
       ? `M${x(first.d).toFixed(1)},${(H - padB).toFixed(1)} ${eLine.replace(/^M/, "L")} L${x(last.d).toFixed(1)},${(H - padB).toFixed(1)} Z`
       : ""
@@ -185,14 +234,19 @@ export class TrackProfileManager {
     let gradeSegs = ""
     if (prof.hasEle) {
       for (let i = 1; i < S.length; i++) {
-        const a = S[i - 1], b = S[i]
+        const a = S[i - 1],
+          b = S[i]
         if (a.ele == null || b.ele == null) continue
         gradeSegs += `<path d="M${x(a.d).toFixed(1)},${yE(a.ele).toFixed(1)} L${x(b.d).toFixed(1)},${yE(b.ele).toFixed(1)}" stroke="${gradeColor(b.grade)}" stroke-width="2" fill="none" stroke-linecap="round"/>`
       }
     }
-    let vLine = "", vPrev = false
+    let vLine = "",
+      vPrev = false
     for (const p of S) {
-      if (p.spdS == null) { vPrev = false; continue }
+      if (p.spdS == null) {
+        vPrev = false
+        continue
+      }
       vLine += `${vPrev ? "L" : "M"}${x(p.d).toFixed(1)},${yV(p.spdS).toFixed(1)} `
       vPrev = true
     }
@@ -222,8 +276,13 @@ export class TrackProfileManager {
       const rel = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
       const d = rel * total
       // nearest sample
-      let lo = 0, hi = prof.P.length - 1
-      while (lo < hi) { const m = (lo + hi) >> 1; prof.P[m].d < d ? (lo = m + 1) : (hi = m) }
+      let lo = 0,
+        hi = prof.P.length - 1
+      while (lo < hi) {
+        const m = (lo + hi) >> 1
+        if (prof.P[m].d < d) lo = m + 1
+        else hi = m
+      }
       const p = prof.P[lo]
       cursor.setAttribute("x1", (rel * W).toFixed(1))
       cursor.setAttribute("x2", (rel * W).toFixed(1))
@@ -234,8 +293,18 @@ export class TrackProfileManager {
       this._moveMarker(p.lon, p.lat)
     }
     svg.addEventListener("mousemove", (e) => onMove(e.clientX))
-    svg.addEventListener("touchmove", (e) => { if (e.touches[0]) onMove(e.touches[0].clientX) }, { passive: true })
-    const leave = () => { cursor.setAttribute("opacity", "0"); tip.hidden = true; this._removeMarker() }
+    svg.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches[0]) onMove(e.touches[0].clientX)
+      },
+      { passive: true },
+    )
+    const leave = () => {
+      cursor.setAttribute("opacity", "0")
+      tip.hidden = true
+      this._removeMarker()
+    }
     svg.addEventListener("mouseleave", leave)
     svg.addEventListener("touchend", leave)
   }
@@ -246,12 +315,19 @@ export class TrackProfileManager {
     if (!this._marker) {
       const el = document.createElement("div")
       el.className = "tp__mrk"
-      this._marker = new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(this.map)
+      this._marker = new maplibregl.Marker({ element: el })
+        .setLngLat([lon, lat])
+        .addTo(this.map)
     } else {
       this._marker.setLngLat([lon, lat])
     }
   }
-  _removeMarker() { if (this._marker) { this._marker.remove(); this._marker = null } }
+  _removeMarker() {
+    if (this._marker) {
+      this._marker.remove()
+      this._marker = null
+    }
+  }
 
   // --- dom scaffold (once) ---
   _ensureDom() {
@@ -307,7 +383,8 @@ export class TrackProfileManager {
     el.innerHTML = `<div class="tp__inner"></div>`
     // Mount inside the map wrapper (position:relative) so "bottom:0" means the
     // bottom of the MAP, and the docked height maths lines up.
-    const host = document.getElementById("maps-maplibre-container") || document.body
+    const host =
+      document.getElementById("maps-maplibre-container") || document.body
     host.appendChild(el)
     this._el = el
     this._body = el.querySelector(".tp__inner")

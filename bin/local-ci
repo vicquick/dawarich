@@ -23,7 +23,6 @@ BIOME=2.3.11
 NODE=node:22.24.0-bookworm-slim
 NET=dwci
 APP=dwci-app
-GEMS=dwci-gems
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 
@@ -53,6 +52,8 @@ cleanup() {
 }
 
 start_containers() { # source dir
+  local ruby
+  ruby=$(<"$1/.ruby-version")
   cleanup
   docker network create "$NET" >/dev/null || return 1
   docker run -d --name dwci-pg --network "$NET" --cgroup-parent ci.slice \
@@ -67,10 +68,10 @@ start_containers() { # source dir
     >/dev/null || return 1
   docker run -d --name "$APP" --network "$NET" --cgroup-parent ci.slice \
     --cpus "$CPUS" --memory 8g --security-opt no-new-privileges \
-    -v "$1":/src:ro -v "$GEMS":/usr/local/bundle -e RAILS_ENV=test \
+    -v "$1":/src:ro -v "dwci-gems-${ruby%.*}":/usr/local/bundle -e RAILS_ENV=test \
     -e DATABASE_HOST=dwci-pg -e DATABASE_PORT=5432 \
     -e DATABASE_USERNAME=postgres -e DATABASE_PASSWORD=postgres \
-    ruby:4.0.10 sleep infinity >/dev/null || return 1
+    "ruby:$ruby" sleep infinity >/dev/null || return 1
   # Node as the image build takes it: Debian's own package is too old.
   docker create --name dwci-node "$NODE" >/dev/null &&
     docker cp dwci-node:/usr/local/bin/node - | docker cp - "$APP":/usr/local/bin/ &&
@@ -87,7 +88,6 @@ prepare() {
       librsvg2-bin fonts-dejavu-core fonts-noto-cjk >/dev/null
     ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
     git config --global --add safe.directory "*"
-    gem list -i bundler -v 4.0.20 >/dev/null || gem install bundler -v 4.0.20 --no-document
     cp -a /src /app; cd /app; bundle install --jobs 4 --quiet
     npm ci --no-audit --no-fund --silent'
 }

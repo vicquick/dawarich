@@ -146,16 +146,12 @@ export default class TimelineFeedController extends Controller {
       this.boundStreamRender,
     )
 
-    this.boundPopState = this.showFromHistory.bind(this)
-    window.addEventListener("popstate", this.boundPopState)
-
     // URL params may drive initial day/status/place selection
     this.hydrateFromUrl()
   }
 
   disconnect() {
     document.removeEventListener("keydown", this.boundKeyHandler)
-    window.removeEventListener("popstate", this.boundPopState)
     document.removeEventListener("timeline:open-visit", this.boundOpenVisit)
     document.removeEventListener("timeline:open-track", this.boundOpenTrack)
     document.removeEventListener(

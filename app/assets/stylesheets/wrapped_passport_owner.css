@@ -16,7 +16,7 @@
 }
 
 .pp-owner__title {
-  font: 400 clamp(1.5rem, 3vw, 2rem)/1.2 var(--pp-serif);
+  font: 400 clamp(1.5rem, 3vw, 2rem) / 1.2 var(--pp-serif);
   color: var(--pp-foil-light);
   min-width: 0;
 }
@@ -44,7 +44,7 @@
 }
 
 .pp-share-pages__title {
-  font: 400 1.65rem/1.2 var(--pp-serif);
+  font: 400 1.65rem / 1.2 var(--pp-serif);
   color: var(--pp-foil-light);
 }
 
@@ -86,15 +86,21 @@
   background: var(--pp-paper);
 }
 
-.pp-share-desk .card-title { font: 400 1.65rem/1.2 var(--pp-serif); }
-.pp-share-row > [id^="wrapped-actions-"] p { color: #d7cebd; }
+.pp-share-desk .card-title {
+  font: 400 1.65rem / 1.2 var(--pp-serif);
+}
+.pp-share-row > [id^="wrapped-actions-"] p {
+  color: #d7cebd;
+}
 
 /* App controls on the share desk take the passport's foil instead of the app accent. */
 .pp-share-desk {
   --p: 78% 0.105 84;
   --pc: 24% 0.04 208;
 }
-.pp-share-row .btn-primary { color: var(--pp-cover-deep); }
+.pp-share-row .btn-primary {
+  color: var(--pp-cover-deep);
+}
 .pp-share-row .btn-ghost {
   padding-inline: 0.4rem;
   color: var(--pp-foil-light);
@@ -107,7 +113,10 @@
   text-underline-offset: 0.25em;
 }
 
-.pp-share-row .btn svg { width: 1.1rem; height: 1.1rem; }
+.pp-share-row .btn svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
 
 @media (max-width: 640px) {
   .pp-share-row {

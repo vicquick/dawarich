@@ -311,6 +311,8 @@ async function loadSettingsController(settingsManager, overrides = {}) {
     const LAYER_NAME_MAP = ${JSON.stringify(LAYER_NAME_MAP ?? {})}
     const SettingsManager = globalThis.__settingsManagerTestDouble
     const applyGlobeProjection = () => {}
+    const RASTER_BASEMAPS = ["transit", "topo", "aerial", "mapy"]
+    const activeBasemap = (controller) => controller._userBasemap || null
     const globeEnabled = () => false
     const getMapStyle = globalThis.__settingsManagerGetMapStyle
     const translate = globalThis.__settingsManagerTranslate ?? ((key) => key)
@@ -840,7 +842,7 @@ test("reset drops a pending colour save so it cannot land after the reset", asyn
 test("picking a basemap rebuilds the layers and leaves the camera alone", async () => {
   const loads = []
   const style = { version: 8, sources: {}, layers: [] }
-  for (const pick of ["selectBasemap", "applyBasemap"]) {
+  for (const pick of ["selectBasemap", "applyMapStyle"]) {
     const controller = await styleSwapController({
       getMapStyle: async () => style,
     })

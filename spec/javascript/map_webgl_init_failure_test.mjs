@@ -27,6 +27,8 @@ const startup = await import(
     const loadLastView = () => null
     const saveView = () => {}
     const syncSidebarLayout = () => {}
+    const forkMapOptions = () => ({})
+    const attachForkMap = () => {}
     ${startupSource}
   `).toString("base64")}`
 )
@@ -83,6 +85,7 @@ const disconnectSource = source.slice(
 
 async function buildLifecycleController() {
   const moduleSource = `
+    import { destroyForkFeatures } from "controllers/maps/maplibre/fork_features"
     const cancelAllPreviews = () => {}
     const performanceMonitor = { logReport: () => {} }
     export default class {
@@ -120,6 +123,7 @@ test("the WebGL probe releases its context instead of holding it until GC", asyn
 })
 
 test("disconnect does not throw when the WebGL probe failed before setup", async () => {
+  globalThis.window ??= {}
   const controller = await buildLifecycleController()
 
   assert.doesNotThrow(() => controller.disconnect())

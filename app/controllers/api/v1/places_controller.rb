@@ -15,7 +15,7 @@ module Api
         # untagged auto-visit places.
         if params[:q].present?
           term = ActiveRecord::Base.sanitize_sql_like(params[:q].to_s.strip)
-          places = current_api_user.places.includes(:tags, :active_visits).tagged
+          places = current_api_user.places.includes(:tags, :active_visits).tagged.not_archived
                                    .where('places.name ILIKE ?', "%#{term}%").limit(8)
           return render json: places.map { |place| serialize_place(place) }
         end

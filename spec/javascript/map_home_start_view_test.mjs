@@ -32,6 +32,8 @@ const startup = await import(
       scope === "scope-1" ? { center: [0, 20], zoom: 1 } : null
     const saveView = () => {}
     const syncSidebarLayout = () => {}
+    const forkMapOptions = (_controller, view) => view || {}
+    const attachForkMap = () => {}
     ${startupSource}
   `).toString("base64")}`
 )

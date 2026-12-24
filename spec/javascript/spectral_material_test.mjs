@@ -109,7 +109,7 @@ test("rejects unsupported markup in an unvisited member path", () => {
       ...options,
       silhouette: {
         ...options.silhouette,
-        unvisited_path: '\"><script>alert(1)</script>',
+        unvisited_path: '"><script>alert(1)</script>',
       },
     }),
     "",
