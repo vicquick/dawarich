@@ -1,14 +1,14 @@
 <%# Google-Maps-style Layers control (vicquick fork). Replaces the standalone
     incident toggle: pick a base map + toggle overlays, active ones highlighted.
-    Thumbnails are live tiles of the home region. %>
+    Light and Dark have drawn previews, imagery shows a live tile. %>
 <div data-controller="layers-control" class="layers-control">
   <%# The panel (opens above the button) %>
   <div data-layers-control-target="panel" class="layers-panel">
     <div class="layers-panel__section-title">Map type</div>
     <div class="layers-chips">
       <% chips = [
-        ["white",   "Light",     "https://a.basemaps.cartocdn.com/light_all/11/1083/665.png"],
-        ["dark",    "Dark",      "https://a.basemaps.cartocdn.com/dark_all/11/1083/665.png"],
+        ["white",   "Light",     image_path("layer_previews/basemap_light.svg")],
+        ["dark",    "Dark",      image_path("layer_previews/basemap_dark.svg")],
         ["aerial",  "Satellite", "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/11/665/1083"]
       ]
       # vicquick fork: the "Outdoor" (Mapy.com) chip appears only once a free
@@ -132,7 +132,8 @@
   /* Holds the full layer list now, so it scrolls inside the viewport instead
      of running off the top of the screen. */
   .layers-panel {
-    max-height: min(72vh, 40rem);
+    /* 4rem page header, 11.1rem below the panel, 1rem air above. */
+    max-height: min(72vh, 40rem, calc(100dvh - 16.1rem));
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -362,5 +363,7 @@
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
     }
     .layers-panel--open { transform: translateY(0) scale(1); }
+    /* The panel covers the period pill; do not let its top edge peek out. */
+    body:has(.layers-panel--open) .map-date-float { visibility: hidden; }
   }
 </style>
