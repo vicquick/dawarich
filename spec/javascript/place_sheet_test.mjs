@@ -40,6 +40,15 @@ test("no bias without a map or when zoomed out to whole countries", () => {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// Fixed waits fail on a busy machine; wait for the list to show the answer.
+async function shows(sheet, pattern) {
+  const end = Date.now() + 5000
+  while (!pattern.test(sheet.endpointResultsTarget.innerHTML)) {
+    assert.ok(Date.now() < end, `list never showed ${pattern}`)
+    await wait(10)
+  }
+}
+
 function picker() {
   const sheet = new PlaceSheet()
   const picked = []
@@ -102,13 +111,13 @@ test("a slow answer to an older query does not replace the newer one", async () 
 
 test("Enter never picks a hit from the previous query", async () => {
   fakeGeocoder({})
-  const { picked, type, enter } = picker()
+  const { sheet, picked, type, enter } = picker()
   type("first")
-  await wait(260)
+  await shows(sheet, /first/)
   type("second")
   enter()
   assert.deepEqual(picked, [])
-  await wait(260)
+  await shows(sheet, /second/)
   enter()
   assert.deepEqual(picked, ["second"])
 })
@@ -118,8 +127,7 @@ test("the picker says when it is searching and when nothing matches", async () =
   const { sheet, type } = picker()
   type("nothing")
   assert.match(sheet.endpointResultsTarget.innerHTML, /Searching/)
-  await wait(260)
-  assert.match(sheet.endpointResultsTarget.innerHTML, /No matches/)
+  await shows(sheet, /No matches/)
 })
 
 test("the sheet makes room for the map once navigation runs", () => {
