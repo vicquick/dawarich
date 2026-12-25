@@ -584,8 +584,9 @@ export default class extends Controller {
       const res = await fetch(
         `/api/v1/nearby?lat=${c.lat}&lon=${c.lng}&q=${encodeURIComponent(q)}&limit=30${openParam}${bboxParam}`,
       )
-      if (!res.ok) return this.renderEmpty("Nothing found nearby")
-      const data = await res.json()
+      // A failing nearby service is not "nothing there": still ask the
+      // geocoder below, and name the outage if that finds nothing either.
+      const data = res.ok ? await res.json() : {}
       const list = (data.results || [])
         .map((r) => ({
           name: r.name,
@@ -614,7 +615,9 @@ export default class extends Controller {
         )
         if (geo.length && plausible)
           return this.renderList(geo, null, `Further away · ${q}`)
-        return this.renderEmpty(`No places matching “${q}” nearby`)
+        return this.renderEmpty(
+          res.ok ? `No places matching “${q}” nearby` : "Nearby unavailable",
+        )
       }
       const smart = String(data.category || "").startsWith("ai:")
       this.renderList(list, null, `${smart ? "✨ " : ""}Nearby · ${q}`)
