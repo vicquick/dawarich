@@ -292,6 +292,37 @@ test("without a location no route is invented", async () => {
   assert.match(world.text("directions-status"), /Location unavailable/)
 })
 
+test("without an exact fix in time the coarse position is used", async () => {
+  const world = setup()
+  navigator.geolocation.getCurrentPosition = (ok, fail, options) =>
+    options.enableHighAccuracy
+      ? fail({ code: 3 })
+      : ok({ coords: { longitude: 0, latitude: 0 } })
+  await preview(world)
+  assert.equal(world.requests.length, 1)
+  assert.equal(world.manager.routes.length, 1)
+})
+
+test("a refused location is not asked for twice", async () => {
+  const world = setup()
+  let asked = 0
+  navigator.geolocation.getCurrentPosition = (_ok, fail) => {
+    asked++
+    fail({ code: 1 })
+  }
+  await preview(world)
+  assert.equal(asked, 1)
+})
+
+test("Start without a position looks again and then drives", async () => {
+  const world = setup({ location: null })
+  await preview(world)
+  world.location = [0, 0]
+  world.manager.startNav()
+  await settle()
+  assert.equal(world.manager.tracking, true)
+})
+
 test("a slow answer never replaces a newer one", async () => {
   const world = setup()
   await preview(world)

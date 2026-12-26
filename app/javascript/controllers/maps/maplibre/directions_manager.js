@@ -710,6 +710,12 @@ export class DirectionsManager {
       this.setStatus("Starting as soon as the route is ready…")
       return
     }
+    if (this.end && !this.start) {
+      // No position earlier: look again instead of ignoring the tap.
+      this._startWhenReady = true
+      this.useMyLocation()
+      return
+    }
     if (!this.end || !this.start || !this.routeCoords.length) return
     this.flatView = false
     this._spoken = {}
@@ -934,16 +940,32 @@ export class DirectionsManager {
 
   // The device position, or null when it can't be had. Never a stand-in: a
   // route from the map centre labelled "Your location" is worse than none.
-  currentLocation() {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) return resolve(null)
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
-      )
+  // Indoors an exact fix often takes longer than anyone waits, so settle for
+  // the coarse network position then; tracking sharpens it once under way.
+  async currentLocation() {
+    if (!navigator.geolocation) return null
+    const ask = (options) =>
+      new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          ({ coords }) =>
+            resolve({ lat: coords.latitude, lon: coords.longitude }),
+          (error) => resolve({ denied: error?.code === 1 }),
+          options,
+        )
+      })
+    let fix = await ask({
+      enableHighAccuracy: true,
+      timeout: 6000,
+      maximumAge: 30000,
     })
+    if (fix.lat == null && !fix.denied) {
+      fix = await ask({
+        enableHighAccuracy: false,
+        timeout: 6000,
+        maximumAge: 120000,
+      })
+    }
+    return fix.lat == null ? null : fix
   }
 
   // Live "you are here" puck — Google-style blue dot. Doubles as the route
