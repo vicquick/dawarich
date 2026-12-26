@@ -93,11 +93,13 @@ RUN npm ci --no-audit --no-fund && rm -rf ~/.npm
 # armv7 the renderer is skipped; server-side poster rendering is unavailable
 # there. Installed outside $APP_PATH (and symlinked back below) so the runtime
 # stage ships these ~100 MB as their own layer, untouched by code changes.
+# `tar` only unpacks the prebuilt binary during `npm ci`; nothing loads it at
+# runtime, so it is dropped afterwards (tar 8 breaks node-pre-gyp 2.0.4).
 COPY vendor/poster_renderer/package.json vendor/poster_renderer/package-lock.json /opt/poster_renderer/
 RUN if [ "$(uname -m)" = "x86_64" ] || [ "$(uname -m)" = "aarch64" ]; then \
     cd /opt/poster_renderer \
     && npm ci --no-audit --no-fund \
-    && rm -rf ~/.npm; \
+    && rm -rf ~/.npm node_modules/tar; \
     fi
 
 COPY . ./
