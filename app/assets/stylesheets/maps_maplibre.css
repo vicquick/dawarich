@@ -106,11 +106,11 @@
   }
 }
 
-/* Map messages (Toast): under the loading badge, centred on the map in view
-   the same way the badge is. */
+/* Map messages (Toast): centred on the map in view the same way the badge is.
+   vicquick fork: below the search bar and the period pill (.map-date-float). */
 .map-toast-stack {
   position: absolute;
-  top: 60px;
+  top: calc(max(0.75rem, env(safe-area-inset-top)) + 6.75rem);
   left: 50%;
   z-index: 21;
   width: max-content;
@@ -135,24 +135,11 @@
   }
 }
 
-/* On phones the period button and the button column fill the top-left
-   corner: the badge and the messages go below the period button, between the
-   button column and the zoom controls. */
+/* On phones the messages go between the button column and the zoom controls.
+   vicquick fork: the badge stays bottom-center, as on wide screens. */
 @media (max-width: 768px) {
-  .map-progress-badge,
-  .map-progress-badge.visible,
-  .maps-maplibre-container.panel-open ~ .map-progress-badge {
-    top: 60px;
-    left: 72px;
-    right: 56px;
-    width: fit-content;
-    margin-inline: auto;
-    transform: none;
-  }
-
   .map-toast-stack,
   .maps-maplibre-container.panel-open ~ .map-toast-stack {
-    top: 104px;
     left: 72px;
     right: 56px;
     width: auto;
