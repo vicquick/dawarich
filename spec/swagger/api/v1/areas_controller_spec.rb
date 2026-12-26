@@ -4,12 +4,13 @@ require 'swagger_helper'
 
 describe 'Areas API', type: :request do
   let(:user) { create(:user) }
-  let(:api_key) { user.api_key }
+  let(:Authorization) { "Bearer #{user.api_key}" }
 
   path '/api/v1/areas' do
     post 'Creates an area' do
       tags 'Areas'
-      description 'Creates a new geographic area for the authenticated user'
+      deprecated true
+      description 'Deprecated compatibility adapter. Creates a canonical Place; use POST /api/v1/places.'
       consumes 'application/json'
       produces 'application/json'
       request_body_example value: {
@@ -30,7 +31,7 @@ describe 'Areas API', type: :request do
           }
         }
       }
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '201', 'area created' do
         schema type: :object,
@@ -59,7 +60,7 @@ description: 'The longitude of the area center' },
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
         let(:area) { { area: { name: 'Home', latitude: 40.7128, longitude: -74.0060, radius: 100 } } }
 
         run_test!
@@ -68,9 +69,10 @@ description: 'The longitude of the area center' },
 
     get 'Retrieves all areas' do
       tags 'Areas'
-      description 'Returns all areas belonging to the authenticated user'
+      deprecated true
+      description 'Deprecated compatibility adapter backed by canonical Places; use GET /api/v1/places.'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '200', 'areas found' do
         schema type: :array,
@@ -94,7 +96,7 @@ description: 'The longitude of the area center' },
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
 
         run_test!
       end
@@ -106,8 +108,9 @@ description: 'The longitude of the area center' },
 
     get 'Retrieves a specific area' do
       tags 'Areas'
+      deprecated true
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '200', 'area found' do
         schema type: :object,
@@ -134,7 +137,7 @@ description: 'The longitude of the area center' },
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
         let(:id) { create(:area).id }
 
         run_test!
@@ -143,9 +146,10 @@ description: 'The longitude of the area center' },
 
     patch 'Updates an area' do
       tags 'Areas'
+      deprecated true
       consumes 'application/json'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
       parameter name: :area, in: :body, schema: {
         type: :object,
         properties: {
@@ -188,7 +192,7 @@ description: 'The longitude of the area center' },
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
         let(:id) { create(:area).id }
         let(:area) { { area: { name: 'Updated' } } }
 
@@ -198,8 +202,9 @@ description: 'The longitude of the area center' },
 
     delete 'Deletes an area' do
       tags 'Areas'
+      deprecated true
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: true, description: 'API Key'
+      security [{ bearer_auth: [] }]
 
       response '200', 'area deleted' do
         schema type: :object,
@@ -220,7 +225,7 @@ description: 'The longitude of the area center' },
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
         let(:id) { create(:area).id }
 
         run_test!

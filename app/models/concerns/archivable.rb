@@ -8,12 +8,6 @@ module Archivable
                class_name: 'Points::RawDataArchive',
                optional: true
 
-    scope :archived, -> { where(raw_data_archived: true) }
-    scope :not_archived, -> { where(raw_data_archived: false) }
-    scope :with_archived_raw_data, lambda {
-      includes(raw_data_archive: { file_attachment: :blob })
-    }
-
     before_save :reset_archival_on_raw_data_change
   end
 
@@ -32,27 +26,18 @@ module Archivable
     # callback, which raw SQL upserts bypass: on conflict, archival flags are
     # reset only when the incoming raw_data actually differs from the stored
     # one, so a stale archive is never left pointing at diverged data.
-    def archival_safe_upsert_all(rows, returning:)
+    def archival_safe_upsert_all(rows, returning:, insert_only: false)
       return [] if rows.empty?
 
       rows = rows.sort_by { |row| dedup_key(row).map { |value| value.nil? ? Float::INFINITY : value } }
-      update_columns = rows.first.keys.map(&:to_sym) - UPSERT_CONFLICT_KEYS - %i[created_at]
-
-      set_clauses = update_columns.map do |column|
-        quoted = connection.quote_column_name(column)
-        "#{quoted} = excluded.#{quoted}"
-      end
-      set_clauses << '"updated_at" = CURRENT_TIMESTAMP' unless update_columns.include?(:updated_at)
-      set_clauses.concat(archival_reset_clauses) if update_columns.include?(:raw_data)
-
       result = with_write_contention_retry do
-        upsert_all(
-          rows,
-          unique_by: UPSERT_CONFLICT_KEYS,
-          on_duplicate: Arel.sql(set_clauses.join(', ')),
-          returning: returning
-        )
+        if insert_only
+          insert_all(rows, unique_by: UPSERT_CONFLICT_KEYS, returning:)
+        else
+          upsert_all(rows, unique_by: UPSERT_CONFLICT_KEYS, on_duplicate: archival_updates(rows.first), returning:)
+        end
       end
+      return result if insert_only && returning && result.empty?
 
       # Choke point for tile-cache invalidation: every bulk point creator
       # (API, OwnTracks, Overland, Traccar) funnels through here, and raw
@@ -67,7 +52,9 @@ module Archivable
       result
     end
 
-    private
+    def raw_data_lock_order
+      order(Arel.sql('ST_X(lonlat::geometry), ST_Y(lonlat::geometry), timestamp, user_id'))
+    end
 
     def with_write_contention_retry
       retries = 0
@@ -81,6 +68,20 @@ module Archivable
         sleep((UPSERT_BACKOFF_BASE * retries) + (rand * UPSERT_BACKOFF_JITTER))
         retry
       end
+    end
+
+    private
+
+    def archival_updates(row)
+      update_columns = row.keys.map(&:to_sym) - UPSERT_CONFLICT_KEYS - %i[created_at]
+
+      set_clauses = update_columns.map do |column|
+        quoted = connection.quote_column_name(column)
+        "#{quoted} = excluded.#{quoted}"
+      end
+      set_clauses << '"updated_at" = CURRENT_TIMESTAMP' unless update_columns.include?(:updated_at)
+      set_clauses.concat(archival_reset_clauses) if update_columns.include?(:raw_data)
+      Arel.sql(set_clauses.join(', '))
     end
 
     def archival_reset_clauses
@@ -134,7 +135,7 @@ module Archivable
   end
 
   def check_temporary_restore_cache
-    Rails.cache.read("raw_data:temp:#{user_id}:#{id}")
+    Rails.cache.read("raw_data:temp:#{user_id}:#{id}:#{raw_data_archive_id}")
   end
 
   def fetch_from_archive_file

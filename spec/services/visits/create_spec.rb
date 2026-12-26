@@ -77,6 +77,76 @@ RSpec.describe Visits::Create do
       end
     end
 
+    context 'when manually creating another visit near an existing Place' do
+      let!(:nearby) { create(:place, user: user, name: 'Existing cafe', latitude: 52.5203, longitude: 13.405) }
+      let!(:previous) do
+        create(:visit, user: user, place: nearby, started_at: '2023-11-30T10:00:00Z',
+                       ended_at: '2023-11-30T12:00:00Z', status: :confirmed)
+      end
+
+      it 'creates a second visit at the nearby Place and preserves the Visit Name' do
+        service = described_class.new(user, valid_params)
+
+        expect { service.call }.to change { user.visits.count }.by(1).and change { Place.count }.by(0)
+        expect(service.visit).to have_attributes(place: nearby, name: 'Test Visit',
+                                                 started_at: Time.zone.parse(valid_params[:started_at]))
+        expect(nearby.reload.name).to eq('Existing cafe')
+      end
+
+      it 'uses an explicitly chosen different Place instead of the nearby Place' do
+        chosen = create(:place, user: user, name: 'Chosen Place', latitude: 53, longitude: 14)
+        service = described_class.new(user, valid_params.merge(place_id: chosen.id))
+
+        expect { service.call }.to change { user.visits.count }.by(1).and change { Place.count }.by(0)
+        expect(service.visit).to have_attributes(place: chosen, name: 'Test Visit')
+      end
+    end
+
+    context 'when a Place is supplied without a Visit Name' do
+      let(:place) { create(:place, user: user, name: 'Cafe', latitude: 52.52, longitude: 13.405) }
+
+      it 'leaves the Visit Name empty so the display follows the Place' do
+        service = described_class.new(user, valid_params.except(:name).merge(place_id: place.id))
+        service.call
+        place.update!(name: 'Corner Cafe')
+
+        expect(service.visit.reload).to have_attributes(name: nil, display_name: 'Corner Cafe')
+      end
+
+      it 'records the Place name as the location label' do
+        service = described_class.new(user, valid_params.except(:name).merge(place_id: place.id))
+        service.call
+
+        expect(service.visit.reload.location_label).to eq('Cafe')
+      end
+    end
+
+    context 'when a Visit Name echoes an existing Place name' do
+      let(:place) { create(:place, user: user, name: 'Cafe', latitude: 52.52, longitude: 13.405) }
+
+      it 'clears an echoed supplied Place name but keeps a different Visit Name' do
+        service = described_class.new(user, valid_params.merge(place_id: place.id, name: place.name))
+        service.call
+
+        expect(service.visit.reload).to have_attributes(name: nil, display_name: 'Cafe')
+        place.update!(name: 'Corner Cafe')
+        expect(service.visit.reload.display_name).to eq('Corner Cafe')
+
+        custom = described_class.new(user, valid_params.merge(place_id: place.id, name: 'Lunch',
+                                                              started_at: '2023-12-01T11:00:00Z'))
+        custom.call
+        expect(custom.visit.reload.name).to eq('Lunch')
+      end
+
+      it 'clears an echoed nearby Place name when no explicit Place is supplied' do
+        create(:visit, user: user, place: place)
+        service = described_class.new(user, valid_params.merge(name: place.name))
+        service.call
+
+        expect(service.visit.reload).to have_attributes(place: place, name: nil, display_name: 'Cafe')
+      end
+    end
+
     context 'when reusing existing place' do
       let!(:existing_place) do
         create(:place,
@@ -190,6 +260,280 @@ RSpec.describe Visits::Create do
       end
     end
 
+    context 'place name locking' do
+      it 'locks the place name when the visit is confirmed' do
+        service = described_class.new(user, valid_params)
+        service.call
+
+        expect(service.visit.place.name_locked_at).to be_present
+      end
+
+      it 'leaves the place name unlocked when the visit is suggested' do
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+        service.call
+
+        expect(service.visit.place.name_locked_at).to be_nil
+      end
+
+      it 'lets reverse geocoding rename a place created from a suggested visit' do
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+        service.call
+        place = service.visit.place
+
+        expect(place.name_locked?).to be(false)
+      end
+    end
+
+    context 'geocoding a machine-named place' do
+      let(:geocoding_configured) { true }
+
+      before { configure_instance_geocoding if geocoding_configured }
+
+      it 'enqueues Places::NameFetchingJob for a place created from a suggested visit' do
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+
+        expect { service.call }.to have_enqueued_job(Places::NameFetchingJob).with(an_instance_of(Integer))
+      end
+
+      it 'enqueues address lookup for a confirmed visit sent without an address' do
+        service = described_class.new(user, valid_params)
+
+        expect { service.call }.to have_enqueued_job(Places::NameFetchingJob).with(an_instance_of(Integer))
+      end
+
+      it 'enqueues address lookup for a confirmed visit whose address fields are all blank' do
+        service = described_class.new(user, valid_params.merge(address: { street: '', city: ' ' }))
+
+        expect { service.call }.to have_enqueued_job(Places::NameFetchingJob).with(an_instance_of(Integer))
+      end
+
+      it 'does not enqueue for a confirmed visit that brought its own address' do
+        service = described_class.new(user, valid_params.merge(address: { street: 'Poststraße', city: 'Berlin' }))
+
+        expect { service.call }.not_to have_enqueued_job(Places::NameFetchingJob)
+      end
+
+      it 'enqueues address lookup when the sent address has no street or city' do
+        service = described_class.new(user, valid_params.merge(address: { street: '', city: ' ', country: 'DE' }))
+
+        expect { service.call }.to have_enqueued_job(Places::NameFetchingJob).with(an_instance_of(Integer))
+      end
+
+      it 'does not enqueue when an existing place is reused' do
+        existing = create(:place, user: user, latitude: 52.52, longitude: 13.405, lonlat: 'POINT(13.405 52.52)')
+        create(:visit, user: user, place: existing)
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+
+        expect { service.call }.not_to have_enqueued_job(Places::NameFetchingJob)
+      end
+
+      context 'when reverse geocoding is disabled' do
+        let(:geocoding_configured) { false }
+
+        it 'does not enqueue' do
+          service = described_class.new(user, valid_params.merge(status: 'suggested'))
+
+          expect { service.call }.not_to have_enqueued_job(Places::NameFetchingJob)
+        end
+      end
+
+      it 'does not enqueue for a place the rolled-back transaction discarded' do
+        visits_association = user.visits
+        allow(user).to receive(:visits).and_return(visits_association)
+        allow(visits_association).to receive(:create!).and_raise(ActiveRecord::RecordInvalid.new(Visit.new))
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+
+        expect { service.call }.not_to have_enqueued_job(Places::NameFetchingJob)
+      end
+    end
+
+    context 'when the address is not an object' do
+      it 'creates the visit without an address' do
+        service = described_class.new(user, valid_params.merge(address: [{ city: 'Berlin' }]))
+
+        expect(service.call).to be_a(Visit)
+        expect(service.visit.place.geodata).to eq({})
+      end
+    end
+
+    context 'when timestamps are unusable' do
+      it 'fails cleanly on an unparseable started_at instead of raising' do
+        service = described_class.new(user, valid_params.merge(started_at: 'not-a-timestamp'))
+
+        expect(service.call).to be(false)
+        expect(service.errors).to be_present
+      end
+
+      it 'fails cleanly on a missing ended_at' do
+        service = described_class.new(user, valid_params.merge(ended_at: nil))
+
+        expect(service.call).to be(false)
+      end
+
+      it 'does not report an exception for a malformed timestamp' do
+        expect(ExceptionReporter).not_to receive(:call)
+
+        described_class.new(user, valid_params.merge(started_at: 'garbage')).call
+      end
+
+      it 'refuses an ended_at that precedes started_at' do
+        service = described_class.new(user, valid_params.merge(ended_at: '2023-12-01T09:00:00Z'))
+
+        expect(service.call).to be(false)
+        expect(service.errors).to be_present
+      end
+
+      it 'creates no visit when ended_at precedes started_at' do
+        expect do
+          described_class.new(user, valid_params.merge(ended_at: '2023-12-01T09:00:00Z')).call
+        end.not_to(change { Visit.count })
+      end
+
+      it 'rejects an ended_at equal to started_at before it reaches the model' do
+        service = described_class.new(user, valid_params.merge(ended_at: valid_params[:started_at]))
+
+        expect(service.call).to be(false)
+        expect(service.errors).to eq('Failed to create visit: ended_at must be after started_at')
+      end
+
+      it 'reports no exception when started_at and ended_at are equal' do
+        expect(ExceptionReporter).not_to receive(:call)
+
+        described_class.new(user, valid_params.merge(ended_at: valid_params[:started_at])).call
+      end
+
+      it 'does not create a visit when timestamps are unusable' do
+        expect do
+          described_class.new(user, valid_params.merge(started_at: 'garbage')).call
+        end.not_to(change { Visit.count })
+      end
+    end
+
+    context 'when exception reporting is suppressed' do
+      it 'stays silent for a rejected record' do
+        expect(ExceptionReporter).not_to receive(:call)
+
+        described_class.new(user, valid_params.merge(name: ''), report_exceptions: false).call
+      end
+
+      it 'still reports a queue outage, which is infrastructure and not bad input' do
+        configure_instance_geocoding
+        allow(Places::NameFetchingJob).to receive(:perform_later).and_raise(RedisClient::ConnectionError)
+
+        expect(ExceptionReporter).to receive(:call).at_least(:once)
+
+        described_class.new(user, valid_params.merge(status: 'suggested'), report_exceptions: false).call
+      end
+
+      it 'still reports by default' do
+        expect(ExceptionReporter).to receive(:call).at_least(:once)
+
+        described_class.new(user, valid_params.merge(name: '')).call
+      end
+    end
+
+    context 'reporting whether the visit was newly created' do
+      it 'is not a duplicate on first creation' do
+        service = described_class.new(user, valid_params)
+        service.call
+
+        expect(service).not_to be_duplicate
+      end
+
+      it 'flags a replayed visit as a duplicate' do
+        described_class.new(user, valid_params).call
+
+        service = described_class.new(user, valid_params)
+        service.call
+
+        expect(service).to be_duplicate
+      end
+    end
+
+    context 'when the place name fetch cannot be enqueued' do
+      before do
+        configure_instance_geocoding
+        allow(Places::NameFetchingJob).to receive(:perform_later).and_raise(RedisClient::ConnectionError)
+      end
+
+      it 'still reports the committed visit as created' do
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+
+        expect(service.call).to be_truthy
+        expect(service.visit).to be_persisted
+      end
+
+      it 'keeps the visit even though the job could not be queued' do
+        service = described_class.new(user, valid_params.merge(status: 'suggested'))
+
+        expect { service.call }.to change { user.visits.count }.by(1)
+      end
+    end
+
+    context 'when coordinates are unusable' do
+      it 'refuses a missing latitude instead of creating a place at Null Island' do
+        service = described_class.new(user, valid_params.merge(latitude: nil))
+
+        expect(service.call).to be(false)
+        expect(service.errors).to be_present
+      end
+
+      it 'refuses a non-numeric longitude' do
+        service = described_class.new(user, valid_params.merge(longitude: 'east'))
+
+        expect(service.call).to be(false)
+      end
+
+      it 'refuses an out-of-range latitude' do
+        service = described_class.new(user, valid_params.merge(latitude: 91.0))
+
+        expect(service.call).to be(false)
+      end
+
+      it 'creates no place when coordinates are unusable' do
+        expect do
+          described_class.new(user, valid_params.merge(latitude: nil)).call
+        end.not_to(change { Place.count })
+      end
+    end
+
+    context 'when a machine retry replays a visit the user removed' do
+      let(:suggested_params) { valid_params.merge(status: 'suggested') }
+
+      it 'does not resurrect a visit the user deleted' do
+        first = described_class.new(user, suggested_params)
+        first.call
+        first.visit.soft_delete!
+
+        service = described_class.new(user, suggested_params)
+        service.call
+
+        expect(first.visit.reload.deleted_at).to be_present
+      end
+
+      it 'does not un-decline a visit the user declined' do
+        first = described_class.new(user, suggested_params)
+        first.call
+        first.visit.update!(status: :declined)
+
+        service = described_class.new(user, suggested_params)
+        service.call
+
+        expect(first.visit.reload.status).to eq('declined')
+      end
+
+      it 'still resurrects when a person re-creates the visit explicitly' do
+        first = described_class.new(user, valid_params)
+        first.call
+        first.visit.soft_delete!
+
+        service = described_class.new(user, valid_params)
+        service.call
+
+        expect(first.visit.reload.deleted_at).to be_nil
+      end
+    end
+
     context 'when place creation fails' do
       subject(:service) { described_class.new(user, valid_params) }
 
@@ -229,6 +573,22 @@ RSpec.describe Visits::Create do
         expect(ExceptionReporter).to receive(:call)
 
         service.call
+      end
+    end
+
+    context 'when an unexpected visit creation error occurs' do
+      subject(:service) { described_class.new(user, valid_params) }
+
+      before do
+        visits_association = user.visits
+        allow(user).to receive(:visits).and_return(visits_association)
+        allow(visits_association).to receive(:create!).and_raise(StandardError, 'unexpected failure')
+      end
+
+      it 'reports the error' do
+        expect(ExceptionReporter).to receive(:call).with(instance_of(StandardError), include('unexpected failure'))
+
+        expect(service.call).to be(false)
       end
     end
 

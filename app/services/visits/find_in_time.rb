@@ -6,13 +6,14 @@ module Visits
       @user = user
       @start_at = parse_time(params[:start_at])
       @end_at = parse_time(params[:end_at])
+      raise Visits::InvalidTimeRange if @start_at > @end_at
     end
 
     def call
       # Filter by started_at only; adding ended_at <= end_at silently drops
       # boundary-crossing visits and breaks marker rendering on the timeline.
       user.scoped_visits
-          .includes(:place, :area)
+          .includes(:area, place: :legacy_area_place_mappings)
           .where(started_at: start_at..end_at)
           .order(started_at: :asc)
     end
@@ -22,11 +23,7 @@ module Visits
     attr_reader :user, :start_at, :end_at
 
     def parse_time(time_string)
-      parsed_time = Time.zone.parse(time_string)
-
-      raise ArgumentError, "Invalid time format: #{time_string}" if parsed_time.nil?
-
-      parsed_time
+      Visits::TimeValue.parse(time_string) || raise(Visits::InvalidTimeRange)
     end
   end
 end

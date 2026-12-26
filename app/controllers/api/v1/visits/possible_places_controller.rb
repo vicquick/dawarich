@@ -4,7 +4,7 @@ class Api::V1::Visits::PossiblePlacesController < ApiController
   def index
     visit = current_api_user.scoped_visits.find(params[:id])
     lat, lon = visit.center
-    suggestions = Places::NearbySearch.new(latitude: lat, longitude: lon, cache: true).call
+    suggestions = Places::NearbySearch.new(user: current_api_user, latitude: lat, longitude: lon, cache: true).call
     suggestions = prepend_current_place(visit, suggestions)
     render json: suggestions
   rescue ActiveRecord::RecordNotFound
@@ -14,7 +14,7 @@ class Api::V1::Visits::PossiblePlacesController < ApiController
   private
 
   def prepend_current_place(visit, suggestions)
-    return suggestions unless visit.place
+    return suggestions unless visit.place && !visit.place.archived?
 
     current = serialize_existing_place(visit.place)
     filtered = if current[:osm_id].present?

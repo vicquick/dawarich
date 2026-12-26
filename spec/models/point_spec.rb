@@ -12,6 +12,13 @@ RSpec.describe Point, type: :model do
   end
 
   describe 'validations' do
+    it 'checks raw coordinates before the geography type can normalize them' do
+      point = build(:point, lonlat: 'POINT(181 91)')
+
+      expect(point).not_to be_valid
+      expect(point.errors.of_kind?(:lonlat, :invalid)).to be(true)
+    end
+
     it { is_expected.to validate_presence_of(:timestamp) }
     it { is_expected.to validate_presence_of(:lonlat) }
   end
@@ -32,6 +39,27 @@ RSpec.describe Point, type: :model do
   end
 
   describe 'scopes' do
+    describe '.not_flyover' do
+      let(:user) { create(:user) }
+
+      it 'includes speeds up to 500 km/h and excludes faster points in metres per second' do
+        retained = ['0', '-1', '.5', '+100', '138.88888888888889'].map do |velocity|
+          create(:point, user: user, velocity: velocity)
+        end
+        ['139', '250', ' 2.5e2 '].each { |velocity| create(:point, user: user, velocity: velocity) }
+
+        expect(user.points.not_flyover).to contain_exactly(*retained)
+      end
+
+      it 'keeps points with missing or nonnumeric speeds without a SQL cast error' do
+        retained = [nil, '', ' ', 'unknown', 'NaN', 'Infinity'].map do |velocity|
+          create(:point, user: user, velocity: velocity)
+        end
+
+        expect(user.points.not_flyover).to contain_exactly(*retained)
+      end
+    end
+
     describe '.reverse_geocoded' do
       let(:point) { create(:point, :reverse_geocoded) }
       let(:point_without_address) { create(:point, city: nil, country: nil) }
@@ -139,7 +167,7 @@ RSpec.describe Point, type: :model do
       end
 
       before do
-        allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(true)
+        configure_instance_geocoding
         allow(DawarichSettings).to receive(:store_geodata?).and_return(true)
         Sidekiq.redis { |r| r.keys('geocode:enq:*').each { |k| r.del(k) } }
       end
@@ -153,16 +181,18 @@ RSpec.describe Point, type: :model do
       end
 
       context 'when point is imported' do
-        let(:point) { build(:point, import_id: 1) }
+        let(:point) { create(:point, import: create(:import)) }
 
         it 'enqueues ReverseGeocodeJob' do
+          clear_dedup_key(point.id)
           expect { point.async_reverse_geocode }.to have_enqueued_job(ReverseGeocodingJob)
         end
       end
 
       context 'when reverse geocoding is disabled' do
         before do
-          allow(DawarichSettings).to receive(:reverse_geocoding_enabled?).and_return(false)
+          InstanceSetting.delete_all
+          InstanceSettings::Resolver.reset!
         end
 
         it 'does not enqueue ReverseGeocodeJob' do
@@ -177,12 +207,11 @@ RSpec.describe Point, type: :model do
           expect { point.async_reverse_geocode }.not_to have_enqueued_job(ReverseGeocodingJob)
         end
 
-        it 'sets a 24h-TTL Redis key for the point id' do
+        it 'keeps the Redis claim until the pending job finishes' do
           point.save
 
           ttl = Sidekiq.redis { |r| r.ttl(Point.geocode_dedup_key(point.id)) }
-          expect(ttl).to be > 0
-          expect(ttl).to be <= 86_400
+          expect(ttl).to eq(-1)
         end
       end
 

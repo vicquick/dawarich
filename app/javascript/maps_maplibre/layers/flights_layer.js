@@ -1,7 +1,7 @@
-import maplibregl from "maplibre-gl"
-import { arcifyFlights } from "../utils/flight_arcs"
-import { escapeHtml } from "../utils/geojson_transformers"
-import { BaseLayer } from "./base_layer"
+import * as maplibregl from "maplibre-gl"
+import { BaseLayer } from "maps_maplibre/layers/base_layer"
+import { arcifyFlights } from "maps_maplibre/utils/flight_arcs"
+import { escapeHtml } from "maps_maplibre/utils/geojson_transformers"
 
 /**
  * Flights layer: AirTrail flights drawn as arcs between departure and arrival

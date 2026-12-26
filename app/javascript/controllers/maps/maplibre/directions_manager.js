@@ -1,7 +1,9 @@
 // DirectionsManager — turn-by-turn routing on the Dawarich map via self-hosted
 // Valhalla (vicquick fork, "synthesize Dawarich + Atlas"). Self-contained:
 // click to set start/destination, draw the route, show distance/time + turns.
-import maplibregl from "maplibre-gl"
+
+import * as maplibregl from "maplibre-gl"
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import {
   cumulativeDistances,
   legEnds,
@@ -110,10 +112,6 @@ export class DirectionsManager {
     return this.controller.map
   }
 
-  get apiKey() {
-    return this.controller.apiKeyValue
-  }
-
   toggle() {
     this.active ? this.disable() : this.enable()
     return this.active
@@ -214,21 +212,18 @@ export class DirectionsManager {
       if (e) e.style.display = "none"
     })
     try {
-      const res = await fetch(
-        `/api/v1/transit?api_key=${encodeURIComponent(this.apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            from: this.start,
-            to: this.end,
-            ...(this.transitTime && {
-              time: this.transitTime.at.toISOString(),
-              arrive_by: this.transitTime.arriveBy,
-            }),
+      const res = await fetch(`/api/v1/transit`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({
+          from: this.start,
+          to: this.end,
+          ...(this.transitTime && {
+            time: this.transitTime.at.toISOString(),
+            arrive_by: this.transitTime.arriveBy,
           }),
-        },
-      )
+        }),
+      })
       if (request !== this._request) return
       if (res.status === 503 || res.status === 404) {
         this.setStatus("Public transport — not available yet")
@@ -715,6 +710,12 @@ export class DirectionsManager {
       this.setStatus("Starting as soon as the route is ready…")
       return
     }
+    if (this.end && !this.start) {
+      // No position earlier: look again instead of ignoring the tap.
+      this._startWhenReady = true
+      this.useMyLocation()
+      return
+    }
     if (!this.end || !this.start || !this.routeCoords.length) return
     this.flatView = false
     this._spoken = {}
@@ -819,7 +820,7 @@ export class DirectionsManager {
       bolt.href = `bolt://action/rideHailing?pickup_lat=${s.lat}&pickup_lng=${s.lon}&destination_lat=${e.lat}&destination_lng=${e.lon}`
     try {
       const res = await fetch(
-        `/api/v1/ride_providers?lat=${s.lat}&lon=${s.lon}&api_key=${encodeURIComponent(this.apiKey)}`,
+        `/api/v1/ride_providers?lat=${s.lat}&lon=${s.lon}`,
       )
       if (!res.ok) return
       const avail = (await res.json()).providers || []
@@ -939,16 +940,32 @@ export class DirectionsManager {
 
   // The device position, or null when it can't be had. Never a stand-in: a
   // route from the map centre labelled "Your location" is worse than none.
-  currentLocation() {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) return resolve(null)
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
-      )
+  // Indoors an exact fix often takes longer than anyone waits, so settle for
+  // the coarse network position then; tracking sharpens it once under way.
+  async currentLocation() {
+    if (!navigator.geolocation) return null
+    const ask = (options) =>
+      new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          ({ coords }) =>
+            resolve({ lat: coords.latitude, lon: coords.longitude }),
+          (error) => resolve({ denied: error?.code === 1 }),
+          options,
+        )
+      })
+    let fix = await ask({
+      enableHighAccuracy: true,
+      timeout: 6000,
+      maximumAge: 30000,
     })
+    if (fix.lat == null && !fix.denied) {
+      fix = await ask({
+        enableHighAccuracy: false,
+        timeout: 6000,
+        maximumAge: 120000,
+      })
+    }
+    return fix.lat == null ? null : fix
   }
 
   // Live "you are here" puck — Google-style blue dot. Doubles as the route
@@ -1124,18 +1141,15 @@ export class DirectionsManager {
       this._startWhenReady ? "Starting as soon as the route is ready…" : status,
     )
     try {
-      const res = await fetch(
-        `/api/v1/directions?api_key=${encodeURIComponent(this.apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            locations: this.orderedStops(),
-            costing: this.costing,
-            language: this.language,
-          }),
-        },
-      )
+      const res = await fetch(`/api/v1/directions`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({
+          locations: this.orderedStops(),
+          costing: this.costing,
+          language: this.language,
+        }),
+      })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         if (request !== this._request) return

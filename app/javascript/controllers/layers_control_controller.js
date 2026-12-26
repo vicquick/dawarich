@@ -7,7 +7,16 @@ import { Controller } from "@hotwired/stimulus"
 // basemap swap + incident layer are driven through window hooks exposed by the
 // maplibre controller, so this stays a thin, self-contained UI.
 export default class extends Controller {
-  static targets = ["panel", "button", "chip", "trafficToggle", "streetToggle", "immichToggle", "weatherToggle", "trailsToggle"]
+  static targets = [
+    "panel",
+    "button",
+    "chip",
+    "trafficToggle",
+    "streetToggle",
+    "immichToggle",
+    "weatherToggle",
+    "trailsToggle",
+  ]
 
   connect() {
     this.open = false
@@ -43,6 +52,14 @@ export default class extends Controller {
     this.buttonTarget.setAttribute("aria-expanded", "false")
   }
 
+  openSettings() {
+    this.close()
+    const panel = document.querySelector(".map-control-panel")
+    this.application
+      .getControllerForElementAndIdentifier(panel, "map-panel")
+      ?.openTabByName("settings")
+  }
+
   // Which base is active right now (saved choice, else theme default).
   currentBase() {
     // The map itself is the authority — ask it first. Re-deriving this locally
@@ -52,10 +69,16 @@ export default class extends Controller {
     try {
       const live = window.dawarichActiveBasemap?.()
       if (live) return live === "light" ? "white" : live
-    } catch (_) { /* noop */ }
+    } catch (_) {
+      /* noop */
+    }
 
     let saved = null
-    try { saved = localStorage.getItem("dawarichBasemap") } catch (_) { /* noop */ }
+    try {
+      saved = localStorage.getItem("dawarichBasemap")
+    } catch (_) {
+      /* noop */
+    }
     if (saved === "light") saved = "white"
     // "transit" (CyclOSM) was removed — anyone still holding it in localStorage
     // would otherwise be stuck on a basemap that no longer has a chip.
@@ -63,7 +86,8 @@ export default class extends Controller {
     if (saved) return saved
     // `includes`, not `===` — matches getCurrentTheme() in popup_theme.js, which
     // is what the map actually uses ("dawarich-dark" must count as dark).
-    const dark = !!document.documentElement.getAttribute("data-theme")?.includes("dark") ||
+    const dark =
+      !!document.documentElement.getAttribute("data-theme")?.includes("dark") ||
       document.documentElement.classList.contains("dark")
     return dark ? "dark" : "white"
   }
@@ -71,13 +95,20 @@ export default class extends Controller {
   pickBase(e) {
     const name = e.currentTarget.dataset.basemap
     if (!name) return
-    try { window.dawarichSelectBasemap?.(name) } catch (_) { /* noop */ }
+    try {
+      window.dawarichSelectBasemap?.(name)
+    } catch (_) {
+      /* noop */
+    }
     this.markActive(name)
   }
 
   markActive(name) {
-    this.chipTargets.forEach((c) =>
-      c.classList.toggle("layers-chip--active", c.dataset.basemap === name))
+    for (const chip of this.chipTargets)
+      chip.classList.toggle(
+        "layers-chip--active",
+        chip.dataset.basemap === name,
+      )
   }
 
   syncActive() {
@@ -85,40 +116,63 @@ export default class extends Controller {
     if (this.hasTrafficToggleTarget) {
       const on = !!window.dawarichTraffic?.isOn?.()
       this.trafficToggleTarget.classList.toggle("layers-overlay--on", on)
-      this.trafficToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
+      this.trafficToggleTarget.setAttribute(
+        "aria-pressed",
+        on ? "true" : "false",
+      )
     }
     if (this.hasStreetToggleTarget) {
       const on = !!window.dawarichStreetView?.isOn?.()
       this.streetToggleTarget.classList.toggle("layers-overlay--on", on)
-      this.streetToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
+      this.streetToggleTarget.setAttribute(
+        "aria-pressed",
+        on ? "true" : "false",
+      )
     }
     if (this.hasImmichToggleTarget) {
       const on = !!window.dawarichImmich?.isOn?.()
       this.immichToggleTarget.classList.toggle("layers-overlay--on", on)
-      this.immichToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
+      this.immichToggleTarget.setAttribute(
+        "aria-pressed",
+        on ? "true" : "false",
+      )
     }
     if (this.hasWeatherToggleTarget) {
       const on = !!window.dawarichWeather?.isOn?.()
       this.weatherToggleTarget.classList.toggle("layers-overlay--on", on)
-      this.weatherToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
+      this.weatherToggleTarget.setAttribute(
+        "aria-pressed",
+        on ? "true" : "false",
+      )
     }
     if (this.hasTrailsToggleTarget) {
       const on = !!window.dawarichTrails?.isOn?.()
       this.trailsToggleTarget.classList.toggle("layers-overlay--on", on)
-      this.trailsToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
+      this.trailsToggleTarget.setAttribute(
+        "aria-pressed",
+        on ? "true" : "false",
+      )
     }
   }
 
   toggleTraffic(e) {
     e?.stopPropagation()
-    try { window.dawarichTraffic?.toggle?.() } catch (_) { /* noop */ }
+    try {
+      window.dawarichTraffic?.toggle?.()
+    } catch (_) {
+      /* noop */
+    }
     // state flips synchronously in the controller; reflect it
     this.syncActive()
   }
 
   toggleStreet(e) {
     e?.stopPropagation()
-    try { window.dawarichStreetView?.toggle?.() } catch (_) { /* noop */ }
+    try {
+      window.dawarichStreetView?.toggle?.()
+    } catch (_) {
+      /* noop */
+    }
     this.syncActive()
     this.close() // get out of the way so you can tap the map
   }
@@ -128,7 +182,11 @@ export default class extends Controller {
     e?.stopPropagation()
     if (!this.hasImmichToggleTarget) return
     let on = false
-    try { on = !!(await window.dawarichImmich?.toggle?.()) } catch (_) { /* noop */ }
+    try {
+      on = !!(await window.dawarichImmich?.toggle?.())
+    } catch (_) {
+      /* noop */
+    }
     this.immichToggleTarget.classList.toggle("layers-overlay--on", on)
     this.immichToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
   }
@@ -138,18 +196,25 @@ export default class extends Controller {
     e?.stopPropagation()
     if (!this.hasWeatherToggleTarget) return
     let on = false
-    try { on = !!(await window.dawarichWeather?.toggle?.()) } catch (_) { /* noop */ }
+    try {
+      on = !!(await window.dawarichWeather?.toggle?.())
+    } catch (_) {
+      /* noop */
+    }
     this.weatherToggleTarget.classList.toggle("layers-overlay--on", on)
     this.weatherToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
   }
-
 
   // Waymarked Trails hiking overlay.
   async toggleTrails(e) {
     e?.stopPropagation()
     if (!this.hasTrailsToggleTarget) return
     let on = false
-    try { on = !!(await window.dawarichTrails?.toggle?.()) } catch (_) { /* noop */ }
+    try {
+      on = !!(await window.dawarichTrails?.toggle?.())
+    } catch (_) {
+      /* noop */
+    }
     this.trailsToggleTarget.classList.toggle("layers-overlay--on", on)
     this.trailsToggleTarget.setAttribute("aria-pressed", on ? "true" : "false")
   }

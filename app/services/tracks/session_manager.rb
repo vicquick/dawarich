@@ -13,7 +13,6 @@ class Tracks::SessionManager
     @session_id = session_id || SecureRandom.uuid
   end
 
-  # Create a new session
   def create_session(metadata = {})
     session_data = {
       'status' => 'pending',
@@ -27,10 +26,11 @@ class Tracks::SessionManager
     }
 
     Rails.cache.write(cache_key, session_data, expires_in: DEFAULT_TTL)
-    # Initialize counters atomically using Redis SET
-    Rails.cache.redis.with do |redis|
-      redis.set(counter_key('completed_chunks'), 0, ex: DEFAULT_TTL.to_i)
-      redis.set(counter_key('tracks_created'), 0, ex: DEFAULT_TTL.to_i)
+    with_cache_connection_retry do
+      Rails.cache.redis.with do |redis|
+        redis.set(counter_key('completed_chunks'), 0, ex: DEFAULT_TTL.to_i)
+        redis.set(counter_key('tracks_created'), 0, ex: DEFAULT_TTL.to_i)
+      end
     end
 
     self
@@ -46,7 +46,6 @@ class Tracks::SessionManager
     true
   end
 
-  # Get session data
   def get_session_data
     data = Rails.cache.read(cache_key)
     return nil unless data
@@ -71,7 +70,6 @@ class Tracks::SessionManager
     )
   end
 
-  # Increment completed chunks
   def increment_completed_chunks
     return false unless session_exists?
 
@@ -96,7 +94,6 @@ class Tracks::SessionManager
     true
   end
 
-  # Increment tracks created
   def increment_tracks_created(count = 1)
     return false unless session_exists?
 
@@ -130,18 +127,6 @@ class Tracks::SessionManager
     completed_chunks >= session_data['total_chunks']
   end
 
-  # Get progress percentage
-  def progress_percentage
-    session_data = get_session_data
-    return 0 unless session_data
-
-    total = session_data['total_chunks']
-    return 100 if total.zero?
-
-    completed = counter_value('completed_chunks')
-    (completed.to_f / total * 100).round(2)
-  end
-
   # Delete session
   def cleanup_session
     Rails.cache.delete(cache_key)
@@ -156,22 +141,22 @@ class Tracks::SessionManager
     def create_for_user(user_id, metadata = {})
       new(user_id).create_session(metadata)
     end
-
-    # Find session by user and session ID
-    def find_session(user_id, session_id)
-      manager = new(user_id, session_id)
-      manager.session_exists? ? manager : nil
-    end
-
-    # Cleanup expired sessions (automatic with Rails cache TTL)
-    def cleanup_expired_sessions
-      # With Rails cache, expired keys are automatically cleaned up
-      # This method exists for compatibility but is essentially a no-op
-      true
-    end
   end
 
   private
+
+  def with_cache_connection_retry
+    attempts = 0
+
+    begin
+      yield
+    rescue ConnectionPool::TimeoutError
+      attempts += 1
+      retry if attempts < 3
+
+      raise
+    end
+  end
 
   def cache_key
     "#{CACHE_KEY_PREFIX}:user:#{user_id}:session:#{session_id}"

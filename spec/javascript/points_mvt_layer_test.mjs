@@ -1,43 +1,8 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
 import test from "node:test"
-
-const baseLayerSource = await readFile(
-  new URL(
-    "../../app/javascript/maps_maplibre/layers/base_layer.js",
-    import.meta.url,
-  ),
-  "utf8",
-)
-const heatmapSource = await readFile(
-  new URL(
-    "../../app/javascript/maps_maplibre/layers/heatmap_layer.js",
-    import.meta.url,
-  ),
-  "utf8",
-)
-const mvtSource = await readFile(
-  new URL(
-    "../../app/javascript/maps_maplibre/layers/points_mvt_layer.js",
-    import.meta.url,
-  ),
-  "utf8",
-)
-const markerThemeSource = await readFile(
-  new URL(
-    "../../app/javascript/maps_maplibre/utils/marker_theme.js",
-    import.meta.url,
-  ),
-  "utf8",
-)
-
-const stripImports = (source) =>
-  source.replace(/^import[\s\S]*?from "[^"]+"\n/gm, "")
-const combined = [baseLayerSource, heatmapSource, markerThemeSource, mvtSource]
-  .map(stripImports)
-  .join("\n")
-const moduleUrl = `data:text/javascript;base64,${Buffer.from(combined).toString("base64")}`
-const { heatmapPaint, PointsMvtLayer } = await import(moduleUrl)
+import { heatmapPaint } from "maps_maplibre/layers/heatmap_layer"
+import { PointsMvtLayer } from "maps_maplibre/layers/points_mvt_layer"
+import { withTileVersion } from "maps_maplibre/utils/tile_freshness"
 
 // Minimal fake MapLibre map: records addLayer calls, tracks style layer order.
 function fakeMap(initialLayers = []) {
@@ -99,6 +64,30 @@ function evaluate(expression, properties) {
   const [op, ...args] = expression
   const resolved = () => args.map((arg) => evaluate(arg, properties))
   switch (op) {
+    case "case":
+      return evaluate(args[0], properties)
+        ? evaluate(args[1], properties)
+        : evaluate(args[2], properties)
+    case "has":
+      return Object.hasOwn(properties, args[0])
+    case "/": {
+      const [left, right] = resolved()
+      return left / right
+    }
+    case "all":
+      return resolved().every(Boolean)
+    case "any":
+      return resolved().some(Boolean)
+    case "!":
+      return !resolved()[0]
+    case ">=": {
+      const [left, right] = resolved()
+      return left >= right
+    }
+    case "<=": {
+      const [left, right] = resolved()
+      return left <= right
+    }
     case "min":
       return Math.min(...resolved())
     case "*":
@@ -116,49 +105,68 @@ function evaluate(expression, properties) {
   }
 }
 
-test("tile URLs carry no raw api key under any input combination", () => {
+test("low-zoom aggregates are flight-masked only when their full time span overlaps", () => {
+  const filters = []
+  const layer = new PointsMvtLayer({
+    getLayer: () => true,
+    setFilter: (_id, filter) => filters.push(filter),
+  })
+
+  layer.setFlightWindows([[100, 200]])
+  const filter = filters[0]
+  assert.equal(evaluate(filter, { timestamp: 120, max_timestamp: 180 }), false)
+  assert.equal(evaluate(filter, { timestamp: 120, max_timestamp: 240 }), true)
+  assert.equal(evaluate(filter, { timestamp: 80, max_timestamp: 180 }), true)
+})
+
+test("tile URLs never carry an api key", () => {
   const cases = [
     {},
     { startAt: "2024-01-01T00:00", endAt: "2024-12-31T23:59" },
-    { apiKey: "secret-key-123" },
-    {
-      apiKey: "secret-key-123",
-      startAt: "2024-01-01T00:00",
-      endAt: "2024-12-31T23:59",
-    },
+    { cacheScope: "scope-1" },
   ]
 
   for (const options of cases) {
-    const layer = new PointsMvtLayer(fakeMap(), options)
-    layer._cacheBuster = 2
-    const url = layer._buildTileUrl()
+    const url = new PointsMvtLayer(fakeMap(), options)._buildTileUrl()
 
-    assert.ok(!url.includes("api_key"), `api_key leaked in: ${url}`)
-    assert.ok(!url.includes("secret-key-123"), `raw key leaked in: ${url}`)
+    assert.ok(!url.includes("api_key"), `api_key in: ${url}`)
   }
 })
 
-test("tile URLs carry a stable non-secret per-user cache partitioner", () => {
-  const layerA = new PointsMvtLayer(fakeMap(), { apiKey: "key-one" })
-  const layerA2 = new PointsMvtLayer(fakeMap(), { apiKey: "key-one" })
-  const layerB = new PointsMvtLayer(fakeMap(), { apiKey: "key-two" })
+test("tile URLs carry the per-user cache scope", () => {
+  // Auth is the session cookie, so the URL is the only thing keeping two
+  // accounts' tiles apart in a shared browser's HTTP cache.
+  const partition = (scope) =>
+    new URLSearchParams(
+      new PointsMvtLayer(fakeMap(), { cacheScope: scope })
+        ._buildTileUrl()
+        .split("?")[1],
+    ).get("u")
 
-  const partitioner = (layer) =>
-    new URLSearchParams(layer._buildTileUrl().split("?")[1]).get("u")
-
-  assert.ok(partitioner(layerA), "u= partitioner missing")
-  assert.equal(partitioner(layerA), partitioner(layerA2))
-  assert.notEqual(partitioner(layerA), partitioner(layerB))
+  assert.equal(partition("scope-1"), "scope-1")
+  assert.notEqual(partition("scope-1"), partition("scope-2"))
 })
 
-test("tiled heatmap weight scales with count: log-monotonic, classic at count 1", () => {
+test("tile URLs preserve the selected import scope", () => {
+  const layer = new PointsMvtLayer(fakeMap(), { importId: "42" })
+  const params = new URLSearchParams(layer._buildTileUrl().split("?")[1])
+
+  assert.equal(params.get("import_id"), "42")
+})
+
+test("tiled heatmap weight scales linearly with dwell, with a cached count fallback", () => {
   const layer = new PointsMvtLayer(fakeMap(), {})
   const heatmapConfig = layer
     .getLayerConfigs()
     .find((config) => config.id === PointsMvtLayer.HEATMAP_LAYER_ID)
   const weight = heatmapConfig.paint["heatmap-weight"]
 
-  assert.ok(Array.isArray(weight), "weight must be a count-based expression")
+  const dwellWeight = (dwell) => evaluate(weight, { dwell, count: 5000 })
+  assert.equal(dwellWeight(0), 0)
+  assert.equal(dwellWeight(600), 1)
+  assert.equal(dwellWeight(1200), 2)
+  assert.equal(dwellWeight(300) + dwellWeight(300), dwellWeight(600))
+
   const at = (count) => evaluate(weight, { count })
 
   assert.ok(
@@ -170,7 +178,7 @@ test("tiled heatmap weight scales with count: log-monotonic, classic at count 1"
   assert.ok(at(5000) <= 1, "weight must stay clamped at 1")
 })
 
-test("circle stroke follows the basemap marker theme like the classic layer", () => {
+test("circle stroke follows the basemap marker theme", () => {
   const stroke = (styleName) =>
     new PointsMvtLayer(fakeMap(), { styleName })
       .getLayerConfigs()
@@ -181,41 +189,41 @@ test("circle stroke follows the basemap marker theme like the classic layer", ()
   assert.equal(stroke("dark"), "#ffffff")
 })
 
-test("anyVisible reports heatmap-only, circles-only and fully hidden states", () => {
-  const layer = new PointsMvtLayer(fakeMap(), {})
+test("flight windows set before the layer exists apply when it is added", () => {
+  const map = fakeMap()
+  const filters = {}
+  map.setFilter = (id, filter) => {
+    filters[id] = filter
+  }
+  const layer = new PointsMvtLayer(map, {})
+  layer.setFlightWindows([[100, 200]])
 
-  layer.visible = false
-  layer.heatmapVisible = false
-  assert.equal(layer.anyVisible, false)
+  layer.add({})
 
-  layer.heatmapVisible = true
-  assert.equal(layer.anyVisible, true)
-
-  layer.visible = true
-  layer.heatmapVisible = false
-  assert.equal(layer.anyVisible, true)
+  assert.ok(filters[layer.id])
+  assert.ok(filters[PointsMvtLayer.HEATMAP_LAYER_ID])
 })
 
 test("update() to a new range re-adds sub-layers at their original z-position", () => {
   const map = fakeMap(["visits"])
   const layer = new PointsMvtLayer(map, { startAt: "a", endAt: "b" })
   layer.add({ startAt: "a", endAt: "b" })
-  // Real production ids stacked ABOVE points-mvt in layer_manager order
-  map.layers.push("points", "routes-hit", "recent-point")
+  // Representative production ids stacked above points-mvt.
+  map.layers.push("focused-overlay", "selection-hit", "recent-point")
 
   map.addLayerCalls.length = 0
   layer.update({ startAt: "c", endAt: "d" })
 
   assert.deepEqual(
     map.addLayerCalls.map((call) => call.beforeId),
-    ["points", "points"],
+    ["focused-overlay", "focused-overlay"],
   )
   assert.deepEqual(map.layers, [
     "visits",
     "points-mvt-heatmap",
     "points-mvt",
-    "points",
-    "routes-hit",
+    "focused-overlay",
+    "selection-hit",
     "recent-point",
   ])
 })
@@ -275,7 +283,7 @@ test("refresh() preserves z-position too", () => {
   )
 })
 
-test("shared heatmapPaint stays byte-identical for the classic layer", () => {
+test("shared heatmapPaint retains its established defaults", () => {
   assert.deepEqual(heatmapPaint(0.6), {
     "heatmap-weight": 0.2,
     "heatmap-intensity": [
@@ -400,4 +408,46 @@ test("stops listening for tile errors once removed", () => {
   layer.remove()
 
   assert.equal(map.listenerCount("error"), 0)
+})
+
+test("refresh reloads tiles in place with a fresh version, so rendered points stay on screen", () => {
+  const map = fakeMap([])
+  const layer = new PointsMvtLayer(map, { startAt: "a", endAt: "b" })
+  layer.add({ startAt: "a", endAt: "b" })
+  const reloads = []
+  map.refreshTiles = (sourceId) => reloads.push(sourceId)
+  map.removeLayer = () => assert.fail("refresh must not remove a layer")
+  map.removeSource = () => assert.fail("refresh must not remove the source")
+  const tile = () =>
+    withTileVersion(
+      new URL("/api/v1/tiles/points/1/2/3.mvt", "http://x.test"),
+    ).searchParams.get("_")
+  const before = tile()
+
+  layer.refresh()
+
+  assert.deepEqual(reloads, ["points-mvt-source"])
+  assert.notEqual(tile(), before)
+})
+
+test("a request cancelled by a newer refresh is not a tile failure", () => {
+  const map = fakeMap()
+  const reported = []
+  const layer = new PointsMvtLayer(map, {
+    onTileError: () => reported.push("failed"),
+  })
+  layer.add({})
+
+  map.emit("error", {
+    sourceId: "points-mvt-source",
+    error: new Error("AbortError"),
+  })
+  map.emit("error", {
+    sourceId: "points-mvt-source",
+    error: new DOMException("The user aborted a request.", "AbortError"),
+  })
+  assert.deepEqual(reported, [])
+
+  map.emit("error", { sourceId: "points-mvt-source", error: new Error("500") })
+  assert.deepEqual(reported, ["failed"])
 })

@@ -34,6 +34,9 @@ class Tracks::Merger
     return false if invalid_merge?
 
     ActiveRecord::Base.transaction do
+      @older_track.lock!
+      return false if @older_track.shared_links.active.exists?
+
       # Auto segments are regenerated after the merge. Time-anchored corrected
       # segments survive (they are valid regardless of track boundaries);
       # legacy index-anchored ones cannot be trusted across a merge.
@@ -78,6 +81,7 @@ class Tracks::Merger
   private
 
   def invalid_merge?
-    @older_track.nil? || @newer_track.nil? || @older_track.id == @newer_track.id
+    @older_track.nil? || @newer_track.nil? || @older_track.id == @newer_track.id ||
+      Tracks::DayBoundary.new(user).crosses?(@older_track.start_at, @newer_track.end_at)
   end
 end

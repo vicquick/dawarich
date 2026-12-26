@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { apiHeaders } from "maps_maplibre/utils/api_headers"
 import { searchBiasParams } from "maps_maplibre/utils/search_bias"
 import { attachSheetDrag } from "maps_maplibre/utils/sheet_drag"
 
@@ -27,7 +28,6 @@ export default class extends Controller {
     "waypoints",
   ]
   static values = {
-    apiKey: String,
     starredTagId: { type: Number, default: 5 },
     tags: { type: Array, default: [] },
   }
@@ -431,13 +431,11 @@ export default class extends Controller {
   async persistTags(tagIds) {
     if (this.place.lat == null || this.place.lon == null) return null
     const saved = this.place.savedPlaceId
-    const url = saved
-      ? `/api/v1/places/${saved}?api_key=${encodeURIComponent(this.apiKeyValue)}`
-      : `/api/v1/places?api_key=${encodeURIComponent(this.apiKeyValue)}`
+    const url = saved ? `/api/v1/places/${saved}` : `/api/v1/places`
     try {
       const res = await fetch(url, {
         method: saved ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders(),
         body: JSON.stringify({
           place: {
             name: this.place.name,
@@ -473,7 +471,7 @@ export default class extends Controller {
         <div class="ps-shimmer ps-shimmer--line"></div>
       </div>`
     try {
-      const params = new URLSearchParams({ api_key: this.apiKeyValue })
+      const params = new URLSearchParams()
       if (hasOsm) {
         params.set("osm_type", this.place.osmType)
         params.set("osm_id", this.place.osmId)
@@ -519,16 +517,6 @@ export default class extends Controller {
       if (d.image) photos.push({ thumb: d.image, full: d.image })
       if (Array.isArray(d.images)) {
         for (const im of d.images) if (im && im.thumb) photos.push(im)
-      }
-      // Photos routed through our own proxy (SearXNG results) are an authed
-      // API endpoint — carry the key like every other /api/v1 asset URL.
-      for (const p of photos) {
-        if (
-          typeof p.thumb === "string" &&
-          p.thumb.startsWith("/api/v1/photo_proxy")
-        ) {
-          p.thumb += `&api_key=${encodeURIComponent(this.apiKeyValue)}`
-        }
       }
       if (photos.length === 1) {
         const p = photos[0]
@@ -1079,9 +1067,7 @@ export default class extends Controller {
 
   async _epSaved(q) {
     try {
-      const r = await fetch(
-        `/api/v1/places?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}`,
-      )
+      const r = await fetch(`/api/v1/places?q=${encodeURIComponent(q)}`)
       if (!r.ok) return []
       return (await r.json())
         .filter((p) => p.latitude != null)
@@ -1101,7 +1087,7 @@ export default class extends Controller {
   async _epGeo(q) {
     try {
       const r = await fetch(
-        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}&api_key=${encodeURIComponent(this.apiKeyValue)}${searchBiasParams(window.dawarichMap)}`,
+        `/api/v1/locations/suggestions?q=${encodeURIComponent(q)}${searchBiasParams(window.dawarichMap)}`,
       )
       if (!r.ok) return []
       return (
@@ -1228,21 +1214,18 @@ export default class extends Controller {
         ? (this.titleTarget.textContent || "").trim() || this.place.name
         : this.place.name
     try {
-      const res = await fetch(
-        `/api/v1/places?api_key=${encodeURIComponent(this.apiKeyValue)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            place: {
-              name,
-              latitude: this.place.lat,
-              longitude: this.place.lon,
-              tag_ids: [this.starredTagIdValue],
-            },
-          }),
-        },
-      )
+      const res = await fetch(`/api/v1/places`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({
+          place: {
+            name,
+            latitude: this.place.lat,
+            longitude: this.place.lon,
+            tag_ids: [this.starredTagIdValue],
+          },
+        }),
+      })
       const btn = this.element.querySelector("[data-save-label]")
       if (btn) btn.textContent = res.ok ? "Saved ⭐" : "Save failed"
     } catch (e) {

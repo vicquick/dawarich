@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 class Visits::Suggest
+  # A dropped query raises ConnectionFailed; while the database stays down,
+  # reconnecting raises ConnectionNotEstablished (as does a connection-pool
+  # checkout timeout, its subclass). Both propagate so the job retries.
+  DATABASE_UNAVAILABLE = [ActiveRecord::ConnectionFailed, ActiveRecord::ConnectionNotEstablished].freeze
+
   attr_reader :user, :start_at, :end_at
 
   def initialize(user, start_at:, end_at:)
@@ -17,14 +22,15 @@ class Visits::Suggest
     fresh = visits.reject { |visit| covered_by_known?(visit, known) }
     return visits if fresh.empty?
 
-    create_visits_notification(user)
-    if DawarichSettings.reverse_geocoding_enabled?
+    if Geocoding::Config.for(user).enabled?
       fresh.filter_map(&:place_id).uniq.each do |place_id|
         ReverseGeocodingJob.perform_later('place', place_id)
       end
     end
 
     visits
+  rescue *DATABASE_UNAVAILABLE
+    raise
   rescue StandardError => e
     Rails.logger.error(
       "[Visits::Suggest] user_id=#{user.id} range=#{start_at}..#{end_at} " \
@@ -40,8 +46,6 @@ class Visits::Suggest
   private
 
   ERROR_DEDUP_WINDOW = 1.hour
-  # vicquick fork: /map is canonical here (upstream still points at /map/v2).
-  TIMELINE_PATH = '/map?panel=timeline&date=today&status=suggested'
 
   # Detection replaces machine rows wholesale, so a debounced re-run over an
   # ongoing stay "creates" visits every few minutes. Only a visit that does
@@ -65,11 +69,14 @@ class Visits::Suggest
     return unless claim_error_window?
 
     I18n.with_locale(user.locale) do
-      user.notifications.create!(
+      # Background work the user did not start and cannot fix: operator only.
+      Notifications::Create.new(
+        user:,
         kind: :error,
         title: I18n.t('services.visits.suggest.error_suggesting_visits'),
-        content: I18n.t('services.visits.suggest.error_suggesting_visits_message', message: error.message)
-      )
+        content: I18n.t('services.visits.suggest.error_suggesting_visits_message', message: error.message),
+        operator_only: true
+      ).call
     end
   end
 
@@ -80,18 +87,5 @@ class Visits::Suggest
   rescue StandardError => e
     Rails.logger.warn("[Visits::Suggest] error-notification dedupe unavailable: #{e.class}: #{e.message}")
     true
-  end
-
-  def create_visits_notification(user)
-    I18n.with_locale(user.locale) do
-      user.notifications.create!(
-        kind: :info,
-        title: I18n.t('services.visits.suggest.new_visits_suggested'),
-        content: I18n.t(
-          'services.visits.suggest.new_visits_suggested_message',
-          start_at: Time.zone.at(start_at), end_at: Time.zone.at(end_at), url: TIMELINE_PATH
-        )
-      )
-    end
   end
 end

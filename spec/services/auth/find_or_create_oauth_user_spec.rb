@@ -57,6 +57,117 @@ RSpec.describe Auth::FindOrCreateOauthUser do
       expect(existing.reload.uid).to be_nil
     end
 
+    it 'carries rate_limited=false on the genuine first send' do
+      error = nil
+      expect do
+        build(claims: { sub: 'apple-2', email: 'taken@example.com' }, email_verified: true).call
+      rescue Auth::FindOrCreateOauthUser::LinkVerificationSent => e
+        error = e
+      end.to have_enqueued_job(Users::MailerSendingJob)
+
+      expect(error).to respond_to(:rate_limited)
+      expect(error.rate_limited).to be(false)
+    end
+
+    it 'raises LinkVerificationSent with rate_limited=true on a rate-limited retry without enqueuing a second mailer' do
+      first_error = nil
+      expect do
+        build(claims: { sub: 'apple-2', email: 'taken@example.com' }, email_verified: true).call
+      rescue Auth::FindOrCreateOauthUser::LinkVerificationSent => e
+        first_error = e
+      end.to have_enqueued_job(Users::MailerSendingJob)
+      expect(first_error.rate_limited).to be(false)
+
+      second_error = nil
+      expect do
+        build(claims: { sub: 'apple-3', email: 'taken@example.com' }, email_verified: true).call
+      rescue Auth::FindOrCreateOauthUser::LinkVerificationSent => e
+        second_error = e
+      end.not_to have_enqueued_job(Users::MailerSendingJob)
+
+      expect(second_error).to be_a(Auth::FindOrCreateOauthUser::LinkVerificationSent)
+      expect(second_error.rate_limited).to be(true)
+      expect(existing.reload.provider).to be_nil
+      expect(existing.reload.uid).to be_nil
+    end
+
+    it 'raises LinkVerificationSent with rate_limited=false when on_email_collision is :raise_only (no email sent)' do
+      service = described_class.new(
+        provider: 'apple',
+        provider_label: 'Sign in with Apple',
+        claims: { sub: 'apple-2', email: 'taken@example.com' },
+        email_verified: true,
+        on_email_collision: :raise_only
+      )
+
+      error = nil
+      expect do
+        service.call
+      rescue Auth::FindOrCreateOauthUser::LinkVerificationSent => e
+        error = e
+      end.not_to have_enqueued_job(Users::MailerSendingJob)
+
+      expect(error).to be_a(Auth::FindOrCreateOauthUser::LinkVerificationSent)
+      expect(error.rate_limited).to be(false)
+    end
+
+    describe 'when the verification email cannot be queued' do
+      include ActiveSupport::Testing::TimeHelpers
+
+      let(:rate_limit_key) { "#{described_class::LINK_EMAIL_RATE_LIMIT_KEY_PREFIX}#{existing.id}" }
+
+      def collide(sub)
+        build(claims: { sub: sub, email: 'taken@example.com' }, email_verified: true).call
+      rescue Auth::FindOrCreateOauthUser::LinkVerificationSent => e
+        e
+      end
+
+      it 'propagates the enqueue error and lets an immediate retry send the email' do
+        attempts = 0
+        allow(Users::MailerSendingJob).to receive(:perform_later).and_wrap_original do |original, *args, **kwargs|
+          attempts += 1
+          raise Redis::CannotConnectError, 'queue down' if attempts == 1
+
+          original.call(*args, **kwargs)
+        end
+
+        expect { collide('apple-2') }.to raise_error(Redis::CannotConnectError)
+
+        retry_error = nil
+        expect { retry_error = collide('apple-3') }.to have_enqueued_job(Users::MailerSendingJob)
+        expect(retry_error.rate_limited).to be(false)
+      end
+
+      it 'releases the rate-limit slot when the link token cannot be issued' do
+        allow_any_instance_of(Auth::IssueAccountLinkToken).to receive(:call).and_raise(JWT::EncodeError)
+
+        expect { collide('apple-2') }.to raise_error(JWT::EncodeError)
+        expect(Rails.cache.read(rate_limit_key)).to be_nil
+      end
+
+      it 'raises and releases the slot when the queue silently refuses the job' do
+        allow(Users::MailerSendingJob).to receive(:perform_later).and_return(false)
+
+        expect { collide('apple-2') }.to raise_error(ActiveJob::EnqueueError)
+        expect(Rails.cache.read(rate_limit_key)).to be_nil
+      end
+
+      it 'keeps the slot of a newer request that took it while this one was failing' do
+        freeze_time do
+          newer_marker = nil
+          allow(Users::MailerSendingJob).to receive(:perform_later) do
+            Rails.cache.delete(rate_limit_key)
+            described_class.acquire_rate_limit(existing.id)
+            newer_marker = Rails.cache.read(rate_limit_key)
+            raise Redis::CannotConnectError, 'queue down'
+          end
+
+          expect { collide('apple-2') }.to raise_error(Redis::CannotConnectError)
+          expect(Rails.cache.read(rate_limit_key)).to eq(newer_marker)
+        end
+      end
+    end
+
     it 'does not enqueue the Manager creation webhook on the link-verification path' do
       expect do
         build(claims: { sub: 'apple-2', email: 'taken@example.com' }, email_verified: true).call
@@ -70,6 +181,18 @@ RSpec.describe Auth::FindOrCreateOauthUser do
     # in PR-B behind the `oauth_auto_link_verified_email` feature flag.
     # Until then, every email-collision flow goes through the email-link
     # verification path covered above.
+  end
+
+  describe '.rate_limit_retry_after' do
+    include ActiveSupport::Testing::TimeHelpers
+
+    it 'reports the time left for a marker written in the earlier bare-timestamp format' do
+      freeze_time do
+        Rails.cache.write("#{described_class::LINK_EMAIL_RATE_LIMIT_KEY_PREFIX}42", 10.minutes.ago.to_i)
+
+        expect(described_class.rate_limit_retry_after(42)).to eq(50.minutes.to_i)
+      end
+    end
   end
 
   describe 'concurrent sign-in race (existing row appears between lookup and insert)' do
@@ -103,6 +226,18 @@ RSpec.describe Auth::FindOrCreateOauthUser do
     end
   end
 
+  describe 'email collision with an account pending deletion' do
+    it 'raises AccountPendingDeletion instead of a validation error' do
+      existing = create(:user, email: 'deleted@example.com')
+      existing.mark_as_deleted!
+
+      expect do
+        build(provider: 'google_oauth2', provider_label: 'Google',
+              claims: { sub: 'deleted-google', email: 'deleted@example.com' }).call
+      end.to raise_error(Auth::FindOrCreateOauthUser::AccountPendingDeletion)
+    end
+  end
+
   describe 'missing email from apple (subsequent sign-in with no local record)' do
     it 'raises MissingOauthEmail instead of fabricating a synthetic address' do
       error = nil
@@ -123,6 +258,17 @@ RSpec.describe Auth::FindOrCreateOauthUser do
 
       expect(created).to be(true)
       expect(user.email).to eq('g-1@google.dawarich.app')
+    end
+  end
+
+  describe 'apple sign-in for an identity pending deletion' do
+    it 'raises AccountPendingDeletion even when Apple omits the email' do
+      existing = create(:user, provider: 'apple', uid: 'deleted-apple', email: 'deleted-apple@example.com')
+      existing.mark_as_deleted!
+
+      expect do
+        build(provider: 'apple', claims: { sub: 'deleted-apple', email: '' }).call
+      end.to raise_error(Auth::FindOrCreateOauthUser::AccountPendingDeletion)
     end
   end
 

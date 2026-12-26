@@ -1,8 +1,18 @@
 import { translate } from "i18n"
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 import { Toast } from "maps_maplibre/components/toast"
 import { styleDocumentFailed } from "maps_maplibre/utils/basemap_url"
+import { collapsedAttributionControl } from "maps_maplibre/utils/collapsed_attribution"
+import {
+  applyGlobeProjection,
+  globeEnabled,
+} from "maps_maplibre/utils/globe_projection"
+import {
+  finishMapLoadingOn,
+  startMapLoading,
+} from "maps_maplibre/utils/map_loading"
 import { getMapStyle } from "maps_maplibre/utils/style_manager"
+import { withTileVersion } from "maps_maplibre/utils/tile_freshness"
 
 /**
  * Handles map initialization for Maps V2
@@ -14,9 +24,9 @@ export class MapInitializer {
    * @param {Object} settings - Map settings (style, center, zoom)
    * @returns {Promise<maplibregl.Map>} The initialized map instance
    */
-  static async initialize(container, settings = {}, apiKey = null) {
+  static async initialize(container, settings = {}) {
     const {
-      mapStyle = "streets",
+      mapStyle = "light",
       center = [0, 0],
       zoom = 2,
       showControls = true,
@@ -25,13 +35,16 @@ export class MapInitializer {
       disabledPoiGroups = [],
       customTheme = null,
       vectorTilesUrl = null,
+      tilesFallback = false,
     } = settings
 
+    startMapLoading(container)
     const style = await getMapStyle(mapStyle, {
       hiddenTileCategories,
       disabledPoiGroups,
       customTheme,
       vectorTilesUrl,
+      tilesFallback,
     })
 
     const mapOptions = {
@@ -43,27 +56,24 @@ export class MapInitializer {
       transformRequest: (url) => {
         const requestUrl = new URL(url, window.location.origin)
 
-        // The origin check is load-bearing: a custom basemap or a third-party
-        // style document can point a tile source at any host, and matching on
-        // the path alone would hand that host the user's api key.
+        // Our tiles authenticate with the session cookie. The origin check is
+        // load-bearing: a custom basemap or a third-party style document can
+        // point a tile source at any host, which must never get credentials.
         if (
           requestUrl.origin !== window.location.origin ||
-          !requestUrl.pathname.startsWith("/api/v1/tiles/") ||
-          !apiKey
+          !requestUrl.pathname.startsWith("/api/v1/tiles/")
         ) {
           return { url: requestUrl.toString() }
         }
 
-        return {
-          url: requestUrl.toString(),
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-          },
-        }
+        withTileVersion(requestUrl)
+
+        return { url: requestUrl.toString(), credentials: "same-origin" }
       },
     }
 
     const map = new maplibregl.Map(mapOptions)
+    finishMapLoadingOn(map)
 
     if (typeof style === "string") {
       let settled = false
@@ -86,6 +96,7 @@ export class MapInitializer {
           hiddenTileCategories,
           disabledPoiGroups,
           customTheme,
+          tilesFallback,
         })
         map.setStyle(fallbackStyle, { diff: false })
       }
@@ -94,78 +105,17 @@ export class MapInitializer {
       map.on("error", onError)
     }
 
-    // Set globe projection after map loads
-    if (globeProjection === true || globeProjection === "true") {
-      map.on("load", () => {
-        map.setProjection({ type: "globe" })
-
-        // Add atmosphere effect
-        map.setSky({
-          "atmosphere-blend": [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            0,
-            1,
-            5,
-            1,
-            7,
-            0,
-          ],
-        })
-      })
+    if (globeEnabled(globeProjection)) {
+      map.on("load", () => applyGlobeProjection(map))
     }
 
     if (showControls) {
-      // vicquick fork: zoom + compass live bottom-left, clear of the top search
-      // bar and the bottom-right place sheet / toast.
-      map.addControl(
-        new maplibregl.NavigationControl({ showCompass: true }),
-        "bottom-left",
-      )
+      // vicquick fork: bottom left, clear of the search bar and the place sheet.
+      map.addControl(new maplibregl.NavigationControl(), "bottom-left")
     }
 
-    map.addControl(
-      new maplibregl.AttributionControl({ compact: true }),
-      "bottom-right",
-    )
-    // vicquick fork: compact mode still renders EXPANDED on first load, which
-    // puts a wide credits bar over the map. Collapse it to the (i) chip once —
-    // tapping it opens the full attribution.
-    map.once("idle", () => {
-      document
-        .querySelectorAll(".maplibregl-ctrl-attrib.maplibregl-compact-show")
-        .forEach((el) => {
-          el.classList.remove("maplibregl-compact-show")
-        })
-    })
+    map.addControl(collapsedAttributionControl(), "bottom-right")
 
     return map
-  }
-
-  /**
-   * Fit map to bounds of GeoJSON features
-   * @param {maplibregl.Map} map - The map instance
-   * @param {Object} geojson - GeoJSON FeatureCollection
-   * @param {Object} options - Fit bounds options
-   */
-  static fitToBounds(map, geojson, options = {}) {
-    const { padding = 50, maxZoom = 15 } = options
-
-    if (!geojson?.features?.length) {
-      console.warn("[MapInitializer] No features to fit bounds to")
-      return
-    }
-
-    const coordinates = geojson.features.map((f) => f.geometry.coordinates)
-
-    const bounds = coordinates.reduce((bounds, coord) => {
-      return bounds.extend(coord)
-    }, new maplibregl.LngLatBounds(coordinates[0], coordinates[0]))
-
-    map.fitBounds(bounds, {
-      padding,
-      maxZoom,
-    })
   }
 }

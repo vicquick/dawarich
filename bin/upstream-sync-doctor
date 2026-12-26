@@ -61,7 +61,7 @@ if want fork-files; then
   while read -r f; do
     [ -n "$f" ] || continue
     [ -e "$f" ] || { bad "lost fork-authored file: $f"; missing=$((missing+1)); }
-  done < <(comm -23 \
+  done < <(export LC_ALL=C; comm -23 \
              <(comm -23 <(git ls-tree -r "$FORK_REF" --name-only | sort) \
                         <(git ls-tree -r "$MB"        --name-only | sort)) \
              <(git ls-tree -r "$UPSTREAM_REF" --name-only | sort))
@@ -116,6 +116,8 @@ fi
 # only exists at image-build time.
 if want toolchain; then
   hdr toolchain "Dockerfiles honour the versions upstream declares"
+  bin/fork-dockerfile --check >/dev/null 2>&1 ||
+    bad "Dockerfile is not what bin/fork-dockerfile generates from docker/Dockerfile"
   drift=0
   rv=$(tr -d '[:space:]' < .ruby-version 2>/dev/null)
   if [ -n "$rv" ]; then
@@ -181,30 +183,45 @@ if want js-imports; then
   hdr js-imports "named JS imports resolve to a real export"
   miss=0
   while read -r line; do
-    [ -n "$line" ] || continue
-    src=${line%%|*}; rest=${line#*|}
-    path=${rest%%|*}; names=${rest##*|}
-    # importmap-ish resolution: try the literal path under app/javascript, then
-    # the last two segments, then the basename.
-    tgt=""
-    for cand in "app/javascript/$path.js" \
-                "app/javascript/${path#*/}.js" \
-                $(find app/javascript -name "$(basename "$path").js" 2>/dev/null); do
-      [ -f "$cand" ] && { tgt="$cand"; break; }
-    done
-    [ -n "$tgt" ] || continue          # unresolved module: bare npm dep, skip
-    for n in $(tr ',' ' ' <<<"$names"); do
-      n=$(tr -d ' ' <<<"$n"); [ -n "$n" ] || continue
-      grep -qE "export (default )?(async )?(function\*?|const|let|var|class) $n\b|export \{[^}]*\b$n\b" "$tgt" \
-        || { bad "$src imports '$n' from $tgt, which does not export it"; miss=1; }
-    done
-  done < <(grep -rhoE "^import \{[^}]+\} from \"[^\"]+\"" app/javascript --include='*.js' -r 2>/dev/null \
-             | while read -r l; do
-                 f=$(grep -rl "$l" app/javascript --include='*.js' 2>/dev/null | head -1)
-                 nm=$(sed -E 's/^import \{([^}]+)\}.*/\1/' <<<"$l")
-                 pa=$(sed -E 's/.*from "([^"]+)".*/\1/' <<<"$l")
-                 echo "$f|$pa|$nm"
-               done | sort -u)
+    [ -n "$line" ] && { bad "$line"; miss=1; }
+  done < <(python3 - <<'PY'
+import os, re
+pins = open("config/importmap.rb").read()
+exact = dict(re.findall(r"^pin '([^']+)', to: '([^']+)'", pins, re.M))
+roots = {u: d for d, u in re.findall(r"^pin_all_from '([^']+)', under: '([^']+)'", pins, re.M)}
+def resolve(src, spec):
+    if spec.startswith("."):
+        base = os.path.normpath(os.path.join(os.path.dirname(src), spec))
+    elif spec in exact:
+        base = "app/javascript/" + exact[spec]
+    else:
+        head, _, rest = spec.partition("/")
+        if head not in roots:
+            return None
+        base = os.path.join(roots[head], rest or "index")
+    return next((c for c in (base, base + ".js", base + "/index.js") if os.path.isfile(c)), None)
+def names(block):
+    return [n.strip() for n in re.sub(r"//.*", "", block).split(",") if n.strip()]
+for folder, _, files in os.walk("app/javascript"):
+    for name in files:
+        if not name.endswith(".js"):
+            continue
+        src = os.path.join(folder, name)
+        for block, spec in re.findall(r'^import (?:\w+, )?\{([^}]+)\} from "([^"]+)"', open(src).read(), re.M):
+            target = resolve(src, spec)
+            if not target:
+                continue  # a package, or js-specifiers reports it
+            code = open(target).read()
+            if re.search(r"^export \*", code, re.M):
+                continue
+            out = set(re.findall(r"^export (?:async )?(?:function\*?|const|let|var|class) (\w+)", code, re.M))
+            for listed in re.findall(r"^export \{([^}]+)\}", code, re.M):
+                out |= {n.split(" as ")[-1].strip() for n in names(listed)}
+            for n in names(block):
+                if n.split(" as ")[0].strip() not in out:
+                    print(f"{src} imports '{n}' from {target}, which does not export it")
+PY
+)
   [ "$miss" -eq 0 ] && ok "all named imports resolve"
 fi
 
@@ -245,7 +262,7 @@ if want js-specifiers; then
     find app/javascript -name '*.js' 2>/dev/null | sort | while read -r f; do
       # flatten first: a multi-line `import {\n a,\n} from "x"` is one statement
       tr '\n' ' ' <"$f" \
-        | grep -oE '(from|import\() *"[^"]+"' \
+        | grep -oE '(from|import\() *"[^" ]+"' \
         | sed -E 's/.*"([^"]+)".*/\1/' \
         | while read -r s; do echo "$f|$s"; done
     done | sort -u
@@ -264,16 +281,13 @@ if want dsl-dupes; then
     [ -n "$hit" ] || continue
     bad "duplicate registration: $hit"; dupes=1
   done < <(
-    for f in $(git diff --name-only "$MB"...HEAD -- app/ 2>/dev/null | grep '\.rb$'); do
-      [ -f "$f" ] || continue
-      # Key on keyword + first argument only. The duplicate that actually bit us
-      # was `retry_on X, ... do |job, error|` alongside a bare `retry_on X, ...`:
-      # not identical lines, but the same registration — and the later one wins,
-      # silently discarding the first one's block.
-      grep -oE '^\s+(retry_on|discard_on|belongs_to|has_one|before_action|after_action|around_action|queue_as) +[:A-Za-z_][A-Za-z_:0-9]*' "$f" \
-        | sed -E 's/^\s+//' | sort | uniq -d \
-        | while read -r d; do [ -n "$d" ] && echo "$f: $d"; done
-    done
+    # Key on keyword + first argument only. The duplicate that actually bit us
+    # was `retry_on X, ... do |job, error|` alongside a bare `retry_on X, ...`:
+    # not identical lines, but the same registration — and the later one wins,
+    # silently discarding the first one's block.
+    git diff --name-only --diff-filter=d "$MB"...HEAD -- app/ 2>/dev/null | grep '\.rb$' \
+      | xargs -r grep -HoE '^\s+(retry_on|discard_on|belongs_to|has_one|before_action|after_action|around_action|queue_as) +[:A-Za-z_][A-Za-z_:0-9]*' \
+      | sed -E 's/:\s+/: /' | sort | uniq -d
   )
   [ "$dupes" -eq 0 ] && ok "no duplicated registrations"
 fi
@@ -285,23 +299,38 @@ fi
 if want stimulus; then
   hdr stimulus "every bound Stimulus target is declared"
   miss=0
-  while read -r pair; do
-    [ -n "$pair" ] || continue
-    ctrl=${pair%%|*}; name=${pair##*|}
-    # data-maps--maplibre-target -> app/javascript/controllers/maps/maplibre_controller.js
-    path="app/javascript/controllers/$(sed 's|--|/|g' <<<"$ctrl")_controller.js"
-    [ -f "$path" ] || continue
-    if ! grep -q 'static targets' "$path"; then
+  while IFS='|' read -r kind path name; do
+    case "$kind" in
       # No targets block at all: a no-op/stub controller kept only so an old
       # data-controller attribute still resolves. Undeclared targets there are
       # dead markup, not a silent feature break.
-      warn "$(basename "$path") declares no targets; view still binds '$name' (dead markup?)"
-      continue
-    fi
-    sed -n '/static targets = \[/,/^  \]/p' "$path" | grep -q "\"$name\"" \
-      || { bad "$path does not declare target '$name' (bound in a view)"; miss=1; }
-  done < <(grep -rhoE 'data-[a-z0-9-]+-target="[a-zA-Z]+"' app/views 2>/dev/null \
-             | sed -E 's/data-(.*)-target="(.*)"/\1|\2/' | sort -u)
+      stub) warn "$(basename "$path") declares no targets; view still binds '$name' (dead markup?)" ;;
+      missing)
+        if git diff --quiet "$UPSTREAM_REF" -- "$path" 2>/dev/null; then
+          warn "$path does not declare target '$name'; the same in upstream"
+        else
+          bad "$path does not declare target '$name' (bound in a view)"; miss=1
+        fi ;;
+    esac
+  done < <(python3 - <<'PY'
+import pathlib, re
+
+bound = set()
+for view in pathlib.Path("app/views").rglob("*"):
+    if view.is_file():
+        bound |= set(re.findall(r'data-([a-z0-9-]+)-target="([a-zA-Z]+)"', view.read_text(errors="ignore")))
+for controller, name in sorted(bound):
+    # data-maps--maplibre-target -> app/javascript/controllers/maps/maplibre_controller.js
+    path = pathlib.Path("app/javascript/controllers", controller.replace("--", "/") + "_controller.js")
+    if not path.is_file():
+        continue
+    declared = re.search(r"static targets = \[(.*?)\]", path.read_text(), re.S)
+    if not declared:
+        print(f"stub|{path}|{name}")
+    elif f'"{name}"' not in declared[1]:
+        print(f"missing|{path}|{name}")
+PY
+  )
   [ "$miss" -eq 0 ] && ok "all bound targets declared"
 fi
 

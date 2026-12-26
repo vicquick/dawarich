@@ -7,7 +7,7 @@
 //   • tap a blue street → fullscreen photo viewer (flat dashcam frames),
 //   • ‹ › walk the capture sequence, like Google.
 // The API is CORS-open (*) and images come off a CDN, so it's pure client-side.
-import maplibregl from "maplibre-gl"
+import * as maplibregl from "maplibre-gl"
 
 const API1 = "https://api.kartaview.org/1.0"
 const API2 = "https://api.kartaview.org/2.0"
@@ -18,25 +18,60 @@ export class StreetView {
   constructor(controller) {
     this.controller = controller
     this.on = false
-    this._photos = []          // flat cache of nearby photos for tap-nearest
-    this._seqCache = {}         // sequenceId -> ordered [photo]
-    this._imgCache = new Map()  // url -> decoded HTMLImageElement (prefetch)
+    this._photos = [] // flat cache of nearby photos for tap-nearest
+    this._seqCache = {} // sequenceId -> ordered [photo]
+    this._imgCache = new Map() // url -> decoded HTMLImageElement (prefetch)
     this._boundClick = (e) => this.onMapClick(e)
     this._boundMove = () => this._debounceRefresh()
   }
 
-  get map() { return this.controller.map }
-  isOn() { return this.on }
-  toggle() { this.on ? this.disable() : this.enable(); return this.on }
+  get map() {
+    return this.controller.map
+  }
+  isOn() {
+    return this.on
+  }
+  toggle() {
+    this.on ? this.disable() : this.enable()
+    return this.on
+  }
 
   enable() {
     const map = this.map
     if (!map || this.on) return
     this.on = true
     if (!map.getSource(SRC)) {
-      map.addSource(SRC, { type: "geojson", data: this._empty(), attribution: '<a href="https://kartaview.org" target="_blank" rel="noopener">KartaView</a>' })
-      map.addLayer({ id: "kv-seq", type: "line", source: SRC, filter: ["==", "$type", "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": BLUE, "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.5, 17, 6], "line-opacity": 0.9 } })
-      map.addLayer({ id: "kv-pic", type: "circle", source: SRC, filter: ["==", "$type", "Point"], minzoom: 16, paint: { "circle-radius": 4, "circle-color": "#fff", "circle-stroke-color": BLUE, "circle-stroke-width": 2 } })
+      map.addSource(SRC, {
+        type: "geojson",
+        data: this._empty(),
+        attribution:
+          '<a href="https://kartaview.org" target="_blank" rel="noopener">KartaView</a>',
+      })
+      map.addLayer({
+        id: "kv-seq",
+        type: "line",
+        source: SRC,
+        filter: ["==", "$type", "LineString"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": BLUE,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.5, 17, 6],
+          "line-opacity": 0.9,
+        },
+      })
+      map.addLayer({
+        id: "kv-pic",
+        type: "circle",
+        source: SRC,
+        filter: ["==", "$type", "Point"],
+        minzoom: 16,
+        paint: {
+          "circle-radius": 4,
+          "circle-color": "#fff",
+          "circle-stroke-color": BLUE,
+          "circle-stroke-width": 2,
+        },
+      })
     }
     map.on("click", this._boundClick)
     map.on("moveend", this._boundMove)
@@ -50,7 +85,8 @@ export class StreetView {
     const map = this.map
     this.on = false
     if (!map) return
-    for (const id of ["kv-pic", "kv-seq"]) if (map.getLayer(id)) map.removeLayer(id)
+    for (const id of ["kv-pic", "kv-seq"])
+      if (map.getLayer(id)) map.removeLayer(id)
     if (map.getSource(SRC)) map.removeSource(SRC)
     map.off("click", this._boundClick)
     map.off("moveend", this._boundMove)
@@ -58,48 +94,94 @@ export class StreetView {
     this._loading(false)
   }
 
-  _empty() { return { type: "FeatureCollection", features: [] } }
-  _debounceRefresh() { clearTimeout(this._refreshT); this._refreshT = setTimeout(() => this.refresh(), 350) }
+  _empty() {
+    return { type: "FeatureCollection", features: [] }
+  }
+  _debounceRefresh() {
+    clearTimeout(this._refreshT)
+    this._refreshT = setTimeout(() => this.refresh(), 350)
+  }
 
   // Pull nearby photos for the current viewport → blue coverage lines.
   async refresh() {
     const map = this.map
     if (!map || !this.on) return
-    if (map.getZoom() < 13) { map.getSource(SRC)?.setData(this._empty()); this._photos = []; this._lastQ = null; this._loading(true, "Zoom in to load Street View"); return }
+    if (map.getZoom() < 13) {
+      map.getSource(SRC)?.setData(this._empty())
+      this._photos = []
+      this._lastQ = null
+      this._loading(true, "Zoom in to load Street View")
+      return
+    }
     const c = map.getCenter()
     // skip refetch when we've barely moved (smoother panning, fewer requests)
-    if (this._lastQ && this._haversine(c.lat, c.lng, this._lastQ.lat, this._lastQ.lng) < 220 && Math.abs(map.getZoom() - this._lastQ.z) < 0.5) return
+    if (
+      this._lastQ &&
+      this._haversine(c.lat, c.lng, this._lastQ.lat, this._lastQ.lng) < 220 &&
+      Math.abs(map.getZoom() - this._lastQ.z) < 0.5
+    )
+      return
     this._lastQ = { lat: c.lat, lng: c.lng, z: map.getZoom() }
     this._loading(true, "Loading Street View…")
     const b = map.getBounds()
-    const radius = Math.min(1600, Math.round(this._haversine(c.lat, c.lng, b.getNorth(), b.getEast())))
+    const radius = Math.min(
+      1600,
+      Math.round(this._haversine(c.lat, c.lng, b.getNorth(), b.getEast())),
+    )
     const items = await this._nearby(c.lat, c.lng, radius)
     if (!this.on) return
-    if (!items || !items.length) { this._loading(true, "No Street View imagery here"); this._photos = []; map.getSource(SRC)?.setData(this._empty()); return }
+    if (!items || !items.length) {
+      this._loading(true, "No Street View imagery here")
+      this._photos = []
+      map.getSource(SRC)?.setData(this._empty())
+      return
+    }
     this._photos = this._mapItems(items)
     // group into sequences → LineStrings
     const bySeq = {}
-    for (const p of items) (bySeq[p.sequence_id] ||= []).push(p)
+    for (const p of items) {
+      bySeq[p.sequence_id] ||= []
+      bySeq[p.sequence_id].push(p)
+    }
     const feats = []
     for (const seq of Object.values(bySeq)) {
-      seq.sort((a, b2) => (+a.sequence_index) - (+b2.sequence_index))
-      if (seq.length >= 2) feats.push({ type: "Feature", geometry: { type: "LineString", coordinates: seq.map((p) => [+p.lng, +p.lat]) }, properties: {} })
-      else if (seq.length === 1) feats.push({ type: "Feature", geometry: { type: "Point", coordinates: [+seq[0].lng, +seq[0].lat] }, properties: {} })
+      seq.sort((a, b2) => +a.sequence_index - +b2.sequence_index)
+      if (seq.length >= 2)
+        feats.push({
+          type: "Feature",
+          geometry: {
+            type: "LineString",
+            coordinates: seq.map((p) => [+p.lng, +p.lat]),
+          },
+          properties: {},
+        })
+      else if (seq.length === 1)
+        feats.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [+seq[0].lng, +seq[0].lat] },
+          properties: {},
+        })
     }
     map.getSource(SRC)?.setData({ type: "FeatureCollection", features: feats })
     this._loading(false)
-    if (!this._hinted) { this._hinted = true; this._toast("Tap a blue street to look around") }
+    if (!this._hinted) {
+      this._hinted = true
+      this._toast("Tap a blue street to look around")
+    }
   }
 
   async _nearby(lat, lng, radius) {
     try {
       const r = await fetch(`${API1}/list/nearby-photos/`, {
-        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: `lat=${lat}&lng=${lng}&radius=${radius}`,
       })
       if (!r.ok) return null
       return (await r.json()).currentPageItems || []
-    } catch (_) { return null }
+    } catch (_) {
+      return null
+    }
   }
 
   async onMapClick(e) {
@@ -115,13 +197,24 @@ export class StreetView {
   async openAt(lng, lat) {
     const items = await this._nearby(lat, lng, 120)
     const best = this._closest(this._mapItems(items), lng, lat, 120)
-    if (!best) { this._toast("No Street View here"); return false }
+    if (!best) {
+      this._toast("No Street View here")
+      return false
+    }
     this.openPhoto(best.id, best.seq, best.lat, best.lng)
     return true
   }
 
   _mapItems(items) {
-    return (items || []).map((p) => ({ id: p.id, seq: p.sequence_id, idx: +p.sequence_index, lat: +p.lat, lng: +p.lng, date: p.shot_date, heading: +p.heading }))
+    return (items || []).map((p) => ({
+      id: p.id,
+      seq: p.sequence_id,
+      idx: +p.sequence_index,
+      lat: +p.lat,
+      lng: +p.lng,
+      date: p.shot_date,
+      heading: +p.heading,
+    }))
   }
 
   // Snap to the nearest photo, but among photos at the same spot prefer the
@@ -136,7 +229,9 @@ export class StreetView {
     scored.sort((a, b) => a.m - b.m)
     const dmin = scored[0].m
     const cluster = scored.filter((x) => x.m <= dmin + 18) // ≈ same spot (±18 m)
-    cluster.sort((a, b) => String(b.p.date || "").localeCompare(String(a.p.date || "")))
+    cluster.sort((a, b) =>
+      String(b.p.date || "").localeCompare(String(a.p.date || "")),
+    )
     return cluster[0].p
   }
 
@@ -144,16 +239,27 @@ export class StreetView {
   async openPhoto(id, seqId, lat, lng) {
     if (!this._overlay) this._buildOverlay()
     this._overlay.style.display = "block"
-    requestAnimationFrame(() => { this._overlay.classList.add("kv--in"); this._miniMap?.resize() })
+    requestAnimationFrame(() => {
+      this._overlay.classList.add("kv--in")
+      this._miniMap?.resize()
+    })
     const seq = await this._sequence(seqId)
     this._seq = seq
     let idx = seq.findIndex((p) => String(p.id) === String(id))
-    if (idx < 0 && lat != null && lng != null) { // fallback: nearest frame to the tap
+    if (idx < 0 && lat != null && lng != null) {
+      // fallback: nearest frame to the tap
       let bd = Infinity
-      seq.forEach((p, i) => { const d = this._haversine(lat, lng, +p.lat, +p.lng); if (d < bd) { bd = d; idx = i } })
+      seq.forEach((p, i) => {
+        const d = this._haversine(lat, lng, +p.lat, +p.lng)
+        if (d < bd) {
+          bd = d
+          idx = i
+        }
+      })
     }
     this._idx = Math.max(0, idx)
-    this._panX = 50; this._panY = 50 // centered on a fresh open
+    this._panX = 50
+    this._panY = 50 // centered on a fresh open
     this._showFrame()
   }
 
@@ -161,9 +267,12 @@ export class StreetView {
     if (!url) return null
     let img = this._imgCache.get(url)
     if (img) return img
-    img = new Image(); img.decoding = "async"; img.src = url
+    img = new Image()
+    img.decoding = "async"
+    img.src = url
     this._imgCache.set(url, img)
-    if (this._imgCache.size > 48) { // evict oldest
+    if (this._imgCache.size > 48) {
+      // evict oldest
       const k = this._imgCache.keys().next().value
       this._imgCache.delete(k)
     }
@@ -172,9 +281,11 @@ export class StreetView {
 
   // Prefetch a rolling window so driving forward is instant.
   _prefetchWindow() {
-    const s = this._seq; if (!s) return
+    const s = this._seq
+    if (!s) return
     for (let i = this._idx - 2; i <= this._idx + 8; i++) {
-      const p = s[i]; if (p) this._preload(p.imageLthUrl || p.imageProcUrl)
+      const p = s[i]
+      if (p) this._preload(p.imageLthUrl || p.imageProcUrl)
     }
   }
 
@@ -189,19 +300,26 @@ export class StreetView {
       this._nav(dir)
     }, 300)
   }
-  _stopDrive() { this._driving = false; clearInterval(this._driveT) }
+  _stopDrive() {
+    this._driving = false
+    clearInterval(this._driveT)
+  }
 
   async _sequence(seqId) {
     if (this._seqCache[seqId]) return this._seqCache[seqId]
     try {
       // default page is only 100 photos — fetch the whole drive so any tapped
       // frame is found (else openPhoto falls back to the far start of the seq).
-      const r = await fetch(`${API2}/sequence/${seqId}/photos?itemsPerPage=5000`)
+      const r = await fetch(
+        `${API2}/sequence/${seqId}/photos?itemsPerPage=5000`,
+      )
       const data = (await r.json())?.result?.data || []
-      data.sort((a, b) => (+a.sequenceIndex) - (+b.sequenceIndex))
+      data.sort((a, b) => +a.sequenceIndex - +b.sequenceIndex)
       this._seqCache[seqId] = data
       return data
-    } catch (_) { return [] }
+    } catch (_) {
+      return []
+    }
   }
 
   _showFrame() {
@@ -210,28 +328,51 @@ export class StreetView {
     const lth = p.imageLthUrl || p.imageProcUrl
     const th = p.imageThUrl
     // show only once the image is decoded (so _fit knows the natural aspect)
-    const show = (u) => { if (this._seq?.[this._idx] !== p) return; this._stage.style.backgroundImage = `url("${u}")`; this._fit(u); this._applyPan() }
+    const show = (u) => {
+      if (this._seq?.[this._idx] !== p) return
+      this._stage.style.backgroundImage = `url("${u}")`
+      this._fit(u)
+      this._applyPan()
+    }
     const lthImg = this._preload(lth)
     if (lthImg.complete && lthImg.naturalWidth) {
       show(lth)
     } else {
-      if (th) { const t = this._preload(th); if (t.complete && t.naturalWidth) show(th); else t.addEventListener("load", () => { if (!(lthImg.complete && lthImg.naturalWidth)) show(th) }, { once: true }) }
+      if (th) {
+        const t = this._preload(th)
+        if (t.complete && t.naturalWidth) show(th)
+        else
+          t.addEventListener(
+            "load",
+            () => {
+              if (!(lthImg.complete && lthImg.naturalWidth)) show(th)
+            },
+            { once: true },
+          )
+      }
       lthImg.addEventListener("load", () => show(lth), { once: true })
     }
     this._date.textContent = (p.shotDate || "").slice(0, 10)
-    this._fwd.style.display = this._idx < this._seq.length - 1 ? "block" : "none"
+    this._fwd.style.display =
+      this._idx < this._seq.length - 1 ? "block" : "none"
     this._back.style.display = this._idx > 0 ? "block" : "none"
     this._prefetchWindow()
-    this._maybeNearby()   // keep _photos fresh around us (junctions + minimap)
+    this._maybeNearby() // keep _photos fresh around us (junctions + minimap)
     this._updateMini()
     this._updateJunctions()
   }
 
   // Refresh nearby photos when we've moved enough (drives junctions + minimap).
   _maybeNearby() {
-    const p = this._seq?.[this._idx]; if (!p) return
-    const lat = +p.lat, lng = +p.lng
-    if (this._nbCenter && this._haversine(lat, lng, this._nbCenter.lat, this._nbCenter.lng) < 55) return
+    const p = this._seq?.[this._idx]
+    if (!p) return
+    const lat = +p.lat,
+      lng = +p.lng
+    if (
+      this._nbCenter &&
+      this._haversine(lat, lng, this._nbCenter.lat, this._nbCenter.lng) < 55
+    )
+      return
     this._nbCenter = { lat, lng }
     this._nearby(lat, lng, 160).then((items) => {
       if (!items) return
@@ -244,7 +385,9 @@ export class StreetView {
   _bearing(lat1, lon1, lat2, lon2) {
     const r = Math.PI / 180
     const y = Math.sin((lon2 - lon1) * r) * Math.cos(lat2 * r)
-    const x = Math.cos(lat1 * r) * Math.sin(lat2 * r) - Math.sin(lat1 * r) * Math.cos(lat2 * r) * Math.cos((lon2 - lon1) * r)
+    const x =
+      Math.cos(lat1 * r) * Math.sin(lat2 * r) -
+      Math.sin(lat1 * r) * Math.cos(lat2 * r) * Math.cos((lon2 - lon1) * r)
     return (Math.atan2(y, x) / r + 360) % 360
   }
 
@@ -252,19 +395,34 @@ export class StreetView {
   // turn directions from OSM road geometry (Overpass) — not from where some other
   // KartaView drive happened to sit, which was laterally offset and mostly wrong.
   _updateJunctions() {
-    (this._turns || []).forEach((b) => b.remove())
+    for (const button of this._turns || []) button.remove()
     this._turns = []
     const p = this._seq?.[this._idx]
     if (!p || !this._overlay) return
-    const hLat = +p.lat, hLng = +p.lng
-    const fwd = +p.heading || this._bearing(hLat, hLng, +(this._seq[this._idx + 1]?.lat ?? hLat), +(this._seq[this._idx + 1]?.lng ?? hLng))
+    const hLat = +p.lat,
+      hLng = +p.lng
+    const fwd =
+      +p.heading ||
+      this._bearing(
+        hLat,
+        hLng,
+        +(this._seq[this._idx + 1]?.lat ?? hLat),
+        +(this._seq[this._idx + 1]?.lng ?? hLng),
+      )
     // Warm/refresh the OSM junction cache for this ~100 m tile; re-renders on land.
     this._fetchOsmJunctions(hLat, hLng)
     const js = this._osmJunctions
     if (!js || !js.length) return
     // The junction we're standing at / rolling into (within ~26 m).
-    let best = null, bd = 26
-    for (const jn of js) { const d = this._haversine(hLat, hLng, jn.lat, jn.lng); if (d < bd) { bd = d; best = jn } }
+    let best = null,
+      bd = 26
+    for (const jn of js) {
+      const d = this._haversine(hLat, hLng, jn.lat, jn.lng)
+      if (d < bd) {
+        bd = d
+        best = jn
+      }
+    }
     if (!best) return
     const cands = []
     for (const br of best.branches) {
@@ -272,14 +430,19 @@ export class StreetView {
       if (Math.abs(rel) < 32 || Math.abs(rel) > 148) continue // the road we're on (ahead/behind)
       cands.push({ rel, br })
     }
-    cands.sort((a, b) => Math.abs(Math.abs(a.rel) - 90) - Math.abs(Math.abs(b.rel) - 90)) // most perpendicular first
+    cands.sort(
+      (a, b) => Math.abs(Math.abs(a.rel) - 90) - Math.abs(Math.abs(b.rel) - 90),
+    ) // most perpendicular first
     const used = []
     for (const t of cands) {
       if (used.some((u) => Math.abs(u - t.rel) < 40)) continue
       used.push(t.rel)
       const jn = best
       // Tap → drive onto that street: aim ~18 m down the branch, open imagery there.
-      this._renderTurn(t.rel, () => { const [tlng, tlat] = this._project(jn.lat, jn.lng, t.br, 18); this.openAt(tlng, tlat) })
+      this._renderTurn(t.rel, () => {
+        const [tlng, tlat] = this._project(jn.lat, jn.lng, t.br, 18)
+        this.openAt(tlng, tlat)
+      })
       if (used.length >= 2) break
     }
   }
@@ -288,57 +451,90 @@ export class StreetView {
   // (degree ≥ 3) with the true bearing of each branch. Cached per ~100 m tile.
   async _fetchOsmJunctions(lat, lng) {
     const key = `${lat.toFixed(3)},${lng.toFixed(3)}`
-    if (this._osmKey === key || this._osmPending === key) return this._osmJunctions
+    if (this._osmKey === key || this._osmPending === key)
+      return this._osmJunctions
     this._osmPending = key
     const q = `[out:json][timeout:8];way(around:130,${lat},${lng})[highway~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|pedestrian)$"];(._;>;);out;`
     try {
-      const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 7000)
-      const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), signal: ctrl.signal })
+      const ctrl = new AbortController()
+      const to = setTimeout(() => ctrl.abort(), 7000)
+      const r = await fetch("https://overpass-api.de/api/interpreter", {
+        method: "POST",
+        body: "data=" + encodeURIComponent(q),
+        signal: ctrl.signal,
+      })
       clearTimeout(to)
       const j = await r.json()
-      const nodes = {}, adj = {}
-      for (const el of j.elements || []) if (el.type === "node") nodes[el.id] = [el.lat, el.lon]
-      for (const el of j.elements || []) if (el.type === "way" && el.nodes) {
-        const ns = el.nodes
-        for (let i = 0; i < ns.length; i++) {
-          (adj[ns[i]] ||= new Set())
-          if (i > 0) adj[ns[i]].add(ns[i - 1])
-          if (i < ns.length - 1) adj[ns[i]].add(ns[i + 1])
+      const nodes = {},
+        adj = {}
+      for (const el of j.elements || [])
+        if (el.type === "node") nodes[el.id] = [el.lat, el.lon]
+      for (const el of j.elements || [])
+        if (el.type === "way" && el.nodes) {
+          const ns = el.nodes
+          for (let i = 0; i < ns.length; i++) {
+            adj[ns[i]] ||= new Set()
+            if (i > 0) adj[ns[i]].add(ns[i - 1])
+            if (i < ns.length - 1) adj[ns[i]].add(ns[i + 1])
+          }
         }
-      }
       const junctions = []
       for (const id in adj) {
         const nb = [...adj[id]]
         if (nb.length < 3) continue // a real junction has ≥3 road branches
-        const c = nodes[id]; if (!c) continue
-        const branches = nb.map((nid) => nodes[nid]).filter(Boolean).map((nc) => this._bearing(c[0], c[1], nc[0], nc[1]))
+        const c = nodes[id]
+        if (!c) continue
+        const branches = nb
+          .map((nid) => nodes[nid])
+          .filter(Boolean)
+          .map((nc) => this._bearing(c[0], c[1], nc[0], nc[1]))
         junctions.push({ lat: c[0], lng: c[1], branches })
       }
-      this._osmKey = key; this._osmJunctions = junctions; this._osmPending = null
+      this._osmKey = key
+      this._osmJunctions = junctions
+      this._osmPending = null
       if (this._overlay?.style.display === "block") this._updateJunctions()
       return junctions
-    } catch (_) { this._osmPending = null; return this._osmJunctions }
+    } catch (_) {
+      this._osmPending = null
+      return this._osmJunctions
+    }
   }
 
   // Destination point `dist` metres along `bearing` from (lat,lng). Returns [lng,lat].
   _project(lat, lng, bearing, dist) {
-    const R = 6371000, d = dist / R, br = bearing * Math.PI / 180
-    const la = lat * Math.PI / 180, lo = lng * Math.PI / 180
-    const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(br))
-    const lo2 = lo + Math.atan2(Math.sin(br) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2))
-    return [lo2 * 180 / Math.PI, la2 * 180 / Math.PI]
+    const R = 6371000,
+      d = dist / R,
+      br = (bearing * Math.PI) / 180
+    const la = (lat * Math.PI) / 180,
+      lo = (lng * Math.PI) / 180
+    const la2 = Math.asin(
+      Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(br),
+    )
+    const lo2 =
+      lo +
+      Math.atan2(
+        Math.sin(br) * Math.sin(d) * Math.cos(la),
+        Math.cos(d) - Math.sin(la) * Math.sin(la2),
+      )
+    return [(lo2 * 180) / Math.PI, (la2 * 180) / Math.PI]
   }
 
   _renderTurn(rel, onTap) {
     const b = document.createElement("button")
     b.className = "kv-ground kv-turn"
     b.setAttribute("aria-label", rel > 0 ? "Turn right" : "Turn left")
-    b.innerHTML = '<svg viewBox="0 0 64 44" aria-hidden="true"><path d="M8 34 L32 11 L56 34"/></svg>'
+    b.innerHTML =
+      '<svg viewBox="0 0 64 44" aria-hidden="true"><path d="M8 34 L32 11 L56 34"/></svg>'
     b.style.left = `${Math.max(15, Math.min(85, 50 + (rel / 90) * 40))}%`
     b.style.bottom = "30%"
     const tilt = Math.max(-82, Math.min(82, rel * 0.9)) // point the chevron toward the turn
-    b.querySelector("svg").style.transform = `rotateX(48deg) rotateZ(${tilt}deg)`
-    b.addEventListener("pointerdown", (e) => { e.preventDefault(); onTap() })
+    b.querySelector("svg").style.transform =
+      `rotateX(48deg) rotateZ(${tilt}deg)`
+    b.addEventListener("pointerdown", (e) => {
+      e.preventDefault()
+      onTap()
+    })
     this._overlay.appendChild(b)
     this._turns.push(b)
   }
@@ -354,7 +550,9 @@ export class StreetView {
   close() {
     if (!this._overlay) return
     this._overlay.classList.remove("kv--in")
-    setTimeout(() => { if (this._overlay) this._overlay.style.display = "none" }, 200)
+    setTimeout(() => {
+      if (this._overlay) this._overlay.style.display = "none"
+    }, 200)
   }
 
   _buildOverlay() {
@@ -384,7 +582,10 @@ export class StreetView {
     o.querySelector(".kv-close").addEventListener("click", () => this.close())
     // Hold a chevron to keep driving; a quick tap = one frame.
     const hold = (btn, dir) => {
-      btn.addEventListener("pointerdown", (e) => { e.preventDefault(); this._startDrive(dir) })
+      btn.addEventListener("pointerdown", (e) => {
+        e.preventDefault()
+        this._startDrive(dir)
+      })
       const stop = () => this._stopDrive()
       btn.addEventListener("pointerup", stop)
       btn.addEventListener("pointerleave", stop)
@@ -396,17 +597,32 @@ export class StreetView {
     // listeners are more robust than setPointerCapture across touch devices.
     this._stage.addEventListener("pointerdown", (e) => {
       if (e.button === 2) return
-      this._drag = { x: e.clientX, y: e.clientY, px: this._panX ?? 50, py: this._panY ?? 50 }
+      this._drag = {
+        x: e.clientX,
+        y: e.clientY,
+        px: this._panX ?? 50,
+        py: this._panY ?? 50,
+      }
       this._stage.style.cursor = "grabbing"
     })
     this._onDragMove = (e) => {
       if (!this._drag) return
-      const dx = e.clientX - this._drag.x, dy = e.clientY - this._drag.y
-      this._panX = Math.max(0, Math.min(100, this._drag.px - (dx / (this._ovX || 1)) * 100))
-      this._panY = Math.max(0, Math.min(100, this._drag.py - (dy / (this._ovY || 1)) * 100))
+      const dx = e.clientX - this._drag.x,
+        dy = e.clientY - this._drag.y
+      this._panX = Math.max(
+        0,
+        Math.min(100, this._drag.px - (dx / (this._ovX || 1)) * 100),
+      )
+      this._panY = Math.max(
+        0,
+        Math.min(100, this._drag.py - (dy / (this._ovY || 1)) * 100),
+      )
       this._applyPan()
     }
-    this._onDragEnd = () => { this._drag = null; if (this._stage) this._stage.style.cursor = "grab" }
+    this._onDragEnd = () => {
+      this._drag = null
+      if (this._stage) this._stage.style.cursor = "grab"
+    }
     window.addEventListener("pointermove", this._onDragMove, { passive: true })
     window.addEventListener("pointerup", this._onDragEnd)
     window.addEventListener("pointercancel", this._onDragEnd)
@@ -418,16 +634,25 @@ export class StreetView {
     })
   }
 
-  _applyPan() { if (this._stage) this._stage.style.backgroundPosition = `${this._panX ?? 50}% ${this._panY ?? 50}%` }
+  _applyPan() {
+    if (this._stage)
+      this._stage.style.backgroundPosition = `${this._panX ?? 50}% ${this._panY ?? 50}%`
+  }
 
   // Scale the frame ~1.18× past cover so BOTH axes overflow → drag pans in any
   // direction regardless of whether the photo is landscape or portrait.
   _fit(url) {
     const img = this._imgCache.get(url)
-    if (!this._stage || !img || !img.naturalWidth) { if (this._stage) this._stage.style.backgroundSize = "cover"; this._ovX = this._ovY = 1; return }
-    const cw = this._stage.clientWidth || 1, ch = this._stage.clientHeight || 1
+    if (!this._stage || !img || !img.naturalWidth) {
+      if (this._stage) this._stage.style.backgroundSize = "cover"
+      this._ovX = this._ovY = 1
+      return
+    }
+    const cw = this._stage.clientWidth || 1,
+      ch = this._stage.clientHeight || 1
     const scale = Math.max(cw / img.naturalWidth, ch / img.naturalHeight) * 1.18
-    const w = img.naturalWidth * scale, h = img.naturalHeight * scale
+    const w = img.naturalWidth * scale,
+      h = img.naturalHeight * scale
     this._stage.style.backgroundSize = `${Math.round(w)}px ${Math.round(h)}px`
     this._ovX = Math.max(1, w - cw)
     this._ovY = Math.max(1, h - ch)
@@ -440,41 +665,100 @@ export class StreetView {
     try {
       style = JSON.parse(JSON.stringify(window.dawarichMap?.getStyle()))
       // keep only the basemap — drop our overlays so the minimap stays clean
-      const drop = /^(kv-|pnx-|directions|route|places|place-|search-results|pois|poi_|traffic|napspan|highlight)/i
+      const drop =
+        /^(kv-|pnx-|directions|route|places|place-|search-results|pois|poi_|traffic|napspan|highlight)/i
       style.layers = (style.layers || []).filter((l) => !drop.test(l.id))
-    } catch (_) { /* noop */ }
+    } catch (_) {
+      /* noop */
+    }
     if (!style) return
     this._miniMap = new maplibregl.Map({
-      container: this._mini, style, interactive: true, attributionControl: false,
-      center: this._nbCenter ? [this._nbCenter.lng, this._nbCenter.lat] : [0, 0], zoom: 16,
+      container: this._mini,
+      style,
+      interactive: true,
+      attributionControl: false,
+      center: this._nbCenter
+        ? [this._nbCenter.lng, this._nbCenter.lat]
+        : [0, 0],
+      zoom: 16,
     })
     this._miniMap.on("load", () => {
-      this._miniMap.addSource("mini-cov", { type: "geojson", data: this._empty() })
-      this._miniMap.addLayer({ id: "mini-seq", type: "line", source: "mini-cov", paint: { "line-color": BLUE, "line-width": 3, "line-opacity": 0.9 } })
-      this._miniMap.addSource("mini-here", { type: "geojson", data: this._empty() })
-      this._miniMap.addLayer({ id: "mini-here", type: "circle", source: "mini-here", paint: { "circle-radius": 6, "circle-color": "#fff", "circle-stroke-color": BLUE, "circle-stroke-width": 3 } })
+      this._miniMap.addSource("mini-cov", {
+        type: "geojson",
+        data: this._empty(),
+      })
+      this._miniMap.addLayer({
+        id: "mini-seq",
+        type: "line",
+        source: "mini-cov",
+        paint: { "line-color": BLUE, "line-width": 3, "line-opacity": 0.9 },
+      })
+      this._miniMap.addSource("mini-here", {
+        type: "geojson",
+        data: this._empty(),
+      })
+      this._miniMap.addLayer({
+        id: "mini-here",
+        type: "circle",
+        source: "mini-here",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": "#fff",
+          "circle-stroke-color": BLUE,
+          "circle-stroke-width": 3,
+        },
+      })
       this._miniReady = true
-      this._updateMiniCoverage(); this._updateMini()
+      this._updateMiniCoverage()
+      this._updateMini()
     })
     this._miniMap.on("click", (e) => this.openAt(e.lngLat.lng, e.lngLat.lat))
   }
 
   _updateMini() {
-    if (!this._miniMap) { this._buildMini(); return }
+    if (!this._miniMap) {
+      this._buildMini()
+      return
+    }
     if (!this._miniReady) return
-    const p = this._seq?.[this._idx]; if (!p) return
+    const p = this._seq?.[this._idx]
+    if (!p) return
     const here = [+p.lng, +p.lat]
-    this._miniMap.easeTo({ center: here, bearing: +p.heading || 0, duration: 250 })
-    this._miniMap.getSource("mini-here")?.setData({ type: "Feature", geometry: { type: "Point", coordinates: here }, properties: {} })
+    this._miniMap.easeTo({
+      center: here,
+      bearing: +p.heading || 0,
+      duration: 250,
+    })
+    this._miniMap.getSource("mini-here")?.setData({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: here },
+      properties: {},
+    })
   }
 
   _updateMiniCoverage() {
     if (!this._miniReady) return
     const bySeq = {}
-    for (const q of this._photos || []) (bySeq[q.seq] ||= []).push(q)
-    const feats = Object.values(bySeq).filter((s) => s.length >= 2)
-      .map((s) => { s.sort((a, b) => a.idx - b.idx); return { type: "Feature", geometry: { type: "LineString", coordinates: s.map((q) => [q.lng, q.lat]) }, properties: {} } })
-    this._miniMap.getSource("mini-cov")?.setData({ type: "FeatureCollection", features: feats })
+    for (const q of this._photos || []) {
+      bySeq[q.seq] ||= []
+      bySeq[q.seq].push(q)
+    }
+    const feats = Object.values(bySeq)
+      .filter((s) => s.length >= 2)
+      .map((s) => {
+        s.sort((a, b) => a.idx - b.idx)
+        return {
+          type: "Feature",
+          geometry: {
+            type: "LineString",
+            coordinates: s.map((q) => [q.lng, q.lat]),
+          },
+          properties: {},
+        }
+      })
+    this._miniMap
+      .getSource("mini-cov")
+      ?.setData({ type: "FeatureCollection", features: feats })
   }
 
   _injectStyle() {
@@ -525,9 +809,13 @@ export class StreetView {
   }
 
   _haversine(lat1, lon1, lat2, lon2) {
-    const R = 6371000, rad = Math.PI / 180
-    const dlat = (lat2 - lat1) * rad, dlon = (lon2 - lon1) * rad
-    const a = Math.sin(dlat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dlon / 2) ** 2
+    const R = 6371000,
+      rad = Math.PI / 180
+    const dlat = (lat2 - lat1) * rad,
+      dlon = (lon2 - lon1) * rad
+    const a =
+      Math.sin(dlat / 2) ** 2 +
+      Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dlon / 2) ** 2
     return 2 * R * Math.asin(Math.sqrt(a))
   }
 
@@ -536,25 +824,41 @@ export class StreetView {
     let el = document.getElementById("kv-loadpill")
     if (on) {
       if (!el) {
-        el = document.createElement("div"); el.id = "kv-loadpill"
-        el.style.cssText = "position:fixed;bottom:calc(env(safe-area-inset-bottom) + 92px);left:50%;transform:translateX(-50%);z-index:1600;display:flex;align-items:center;gap:9px;background:rgba(20,20,22,.92);color:#fff;padding:8px 15px;border-radius:999px;font-size:.85rem;font-weight:600;box-shadow:0 3px 14px rgba(0,0,0,.4);pointer-events:none"
-        el.innerHTML = '<span style="width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;animation:kvspin .7s linear infinite;flex:0 0 auto"></span><span class="kv-loadtxt"></span>'
+        el = document.createElement("div")
+        el.id = "kv-loadpill"
+        el.style.cssText =
+          "position:fixed;bottom:calc(env(safe-area-inset-bottom) + 92px);left:50%;transform:translateX(-50%);z-index:1600;display:flex;align-items:center;gap:9px;background:rgba(20,20,22,.92);color:#fff;padding:8px 15px;border-radius:999px;font-size:.85rem;font-weight:600;box-shadow:0 3px 14px rgba(0,0,0,.4);pointer-events:none"
+        el.innerHTML =
+          '<span style="width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;animation:kvspin .7s linear infinite;flex:0 0 auto"></span><span class="kv-loadtxt"></span>'
         document.body.appendChild(el)
-        if (!document.getElementById("kv-spin-kf")) { const s = document.createElement("style"); s.id = "kv-spin-kf"; s.textContent = "@keyframes kvspin{to{transform:rotate(360deg)}}"; document.head.appendChild(s) }
+        if (!document.getElementById("kv-spin-kf")) {
+          const s = document.createElement("style")
+          s.id = "kv-spin-kf"
+          s.textContent = "@keyframes kvspin{to{transform:rotate(360deg)}}"
+          document.head.appendChild(s)
+        }
       }
       el.querySelector(".kv-loadtxt").textContent = text
       el.style.display = "flex"
-    } else if (el) { el.style.display = "none" }
+    } else if (el) {
+      el.style.display = "none"
+    }
   }
 
   _toast(msg, ms = 2200) {
     let t = document.getElementById("kv-toast")
     if (!t) {
-      t = document.createElement("div"); t.id = "kv-toast"
-      t.style.cssText = "position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 92px);transform:translateX(-50%);z-index:1600;background:rgba(20,20,22,.9);color:#fff;padding:9px 15px;border-radius:999px;font-size:.85rem;font-weight:500;box-shadow:0 3px 14px rgba(0,0,0,.4);opacity:0;transition:opacity .18s ease;pointer-events:none;max-width:90vw;text-align:center"
+      t = document.createElement("div")
+      t.id = "kv-toast"
+      t.style.cssText =
+        "position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 92px);transform:translateX(-50%);z-index:1600;background:rgba(20,20,22,.9);color:#fff;padding:9px 15px;border-radius:999px;font-size:.85rem;font-weight:500;box-shadow:0 3px 14px rgba(0,0,0,.4);opacity:0;transition:opacity .18s ease;pointer-events:none;max-width:90vw;text-align:center"
       document.body.appendChild(t)
     }
-    t.textContent = msg; t.style.opacity = "1"
-    clearTimeout(this._toastT); this._toastT = setTimeout(() => { t.style.opacity = "0" }, ms)
+    t.textContent = msg
+    t.style.opacity = "1"
+    clearTimeout(this._toastT)
+    this._toastT = setTimeout(() => {
+      t.style.opacity = "0"
+    }, ms)
   }
 }

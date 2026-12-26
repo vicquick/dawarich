@@ -2,15 +2,31 @@
 
 class TripsController < ApplicationController
   include FlashStreamable
-  include PosterStudioContext
+  include VideoStudioContext
+
+  # The trips list state (pagination and filters) a trip page carries so its
+  # links can return to the same list. Only these keys, and only scalars, so
+  # nothing else in the request (host, anchor, ...) reaches a generated URL.
+  LIST_STATE_KEYS = %i[page family_page q sort year month country origin].freeze
 
   before_action :authenticate_user!
   before_action :authenticate_active_user!, only: %i[new create recalculate]
   before_action :set_trip, only: %i[show edit update destroy recalculate export]
-  before_action :set_coordinates, only: %i[show edit]
 
   def index
-    @trips = current_user.trips.order(started_at: :desc).page(params[:page]).per(6)
+    trips_query = Trips::IndexQuery.new(current_user, params)
+    @filters = trips_query.filters
+    @has_trips = current_user.trips.exists?
+    @can_merge_trips = @has_trips && Trips::Detection::Merge.groups(current_user).any?
+    @trip_years = @has_trips ? trips_query.years : []
+    @trip_countries = @has_trips ? trips_query.countries : []
+    @trips = trips_query.call.with_route_summary
+                        .includes(:planned_accommodations, :planned_unplanned_places, planned_days: :planned_stops)
+                        .page(params[:page]).per(6)
+    @family_trip_links = SharedLink.family_trips_for(current_user).index_by(&:resource_id)
+    @family_trips = Trip.with_route_summary.where(id: @family_trip_links.keys)
+                        .includes(:planned_accommodations, :planned_unplanned_places, planned_days: :planned_stops)
+                        .order(started_at: :desc).page(params[:family_page]).per(6)
   end
 
   def show
@@ -20,16 +36,19 @@ class TripsController < ApplicationController
     @photos_by_day = @trip.photos_by_day(@timezone)
     @day_notes = @trip.notes.index_by(&:date)
     @day_stats = compute_day_stats
-    load_poster_studio_context
+    @trip_plan = @trip.plan_geojson
+    @plan_map = @trip_plan if show_plan_map?
+    load_video_studio_context
 
-    return unless @trip.path.blank? || @trip.distance.blank? || @trip.visited_countries.blank?
+    return if @trip.source_imported? && @trip.started_at > Time.current
+    return if @trip.recalculating?
+    return unless @trip.calculation_missing?
 
     Trips::CalculateAllJob.perform_later(@trip.id, @distance_unit)
   end
 
   def new
     @trip = Trip.new
-    @coordinates = []
   end
 
   def edit; end
@@ -46,16 +65,17 @@ class TripsController < ApplicationController
   end
 
   def update
-    if @trip.update(trip_params)
+    if @trip.update(trip_params.merge(user_edited_at: Time.current))
       @trip.adopt!
-      redirect_to @trip, notice: I18n.t('controllers.trips.trip_was_successfully_updated'), status: :see_other
+      redirect_to trip_path(@trip, trip_list_state),
+                  notice: I18n.t('controllers.trips.trip_was_successfully_updated'), status: :see_other
     else
       render :edit, status: :unprocessable_content
     end
   end
 
   def destroy
-    @trip.destroy!
+    @trip.destroy_by_user!
     redirect_to trips_url, notice: I18n.t('controllers.trips.trip_was_successfully_destroyed'), status: :see_other
   end
 
@@ -114,7 +134,7 @@ class TripsController < ApplicationController
       return
     end
 
-    tz = current_user.safe_settings.timezone.presence || 'UTC'
+    tz = current_user.timezone_or_utc
     start_date = @trip.started_at.in_time_zone(tz).to_date
     export_name = "trip_#{@trip.name.to_s.parameterize.presence || @trip.id}_#{start_date}.#{file_format}"
 
@@ -139,42 +159,44 @@ class TripsController < ApplicationController
   private
 
   def set_trip
-    @trip = current_user.trips.find(params[:id])
-  end
-
-  def set_coordinates
-    @coordinates = @trip.points.pluck(
-      Arel.sql('ST_Y(lonlat::geometry)'), Arel.sql('ST_X(lonlat::geometry)'),
-      :battery, :altitude, :timestamp, :velocity, :id, :country
-    ).map { [_1.to_f, _2.to_f, _3.to_s, _4.to_s, _5.to_s, _6.to_s, _7.to_s, _8.to_s] }
+    trips = %w[show edit].include?(action_name) ? current_user.trips.with_route_summary : current_user.trips
+    @trip = trips.find(params[:id])
   end
 
   def trip_params
     params.require(:trip).permit(:name, :started_at, :ended_at, :description)
   end
 
+  def trip_list_state
+    params.slice(*LIST_STATE_KEYS).permit(*LIST_STATE_KEYS).compact_blank.to_h
+  end
+  helper_method :trip_list_state
+
+  def show_plan_map?
+    return false if @trip.route_present?
+
+    (@trip.source_imported? && @trip.started_at > Time.current) || @day_stats.empty?
+  end
+
   def compute_day_stats
-    max_points_updated = @trip.points.maximum(:updated_at).to_i
-    cache_key = "trip_day_stats/v2/#{@trip.id}/#{@trip.updated_at.to_i}/#{max_points_updated}/#{@timezone}"
+    window = current_user.data_window_start&.to_date
+    masker = current_privacy_zone_masker
+    cache_key = ['trip_day_stats/v6', @trip.updated_at.to_i, @timezone, window, *@trip.recording_devices_cache_key,
+                 masker.fingerprint]
 
     Rails.cache.fetch(cache_key, expires_in: 1.hour) do
-      tz_quoted = ActiveRecord::Base.connection.quote(@timezone)
-      day_expr  = "(to_timestamp(timestamp) AT TIME ZONE #{tz_quoted})::date"
-
-      rows = @trip.points.reorder(nil).group(Arel.sql(day_expr)).pluck(
-        Arel.sql(day_expr),
-        Arel.sql('MIN(timestamp)'),
-        Arel.sql('MAX(timestamp)'),
-        Arel.sql('COALESCE(ST_Length(ST_MakeLine(lonlat::geometry ORDER BY timestamp)::geography), 0)')
-      )
-
-      rows.each_with_object({}) do |(day, first_ts, last_ts, distance_m), acc|
-        acc[day] = {
-          first_time: Time.at(first_ts).in_time_zone(@timezone),
-          last_time:  Time.at(last_ts).in_time_zone(@timezone),
-          distance_m: distance_m.to_f
-        }
-      end
+      @trip.day_stats(@timezone, points_scope: masker.mask_points(@trip.plan_scoped_route_points))
     end
   end
+
+  def trip_full_bounds
+    return @trip.route_bounds unless current_privacy_zone_masker.any?
+
+    corners = @day_stats.values.filter_map { |stats| stats[:bounds] }.flatten(1)
+    return [] if corners.empty?
+
+    lons, lats = corners.transpose
+    [[lons.min, lats.min], [lons.max, lats.max]]
+  end
+  helper_method :trip_full_bounds
 end

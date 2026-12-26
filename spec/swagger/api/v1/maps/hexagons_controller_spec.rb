@@ -4,18 +4,19 @@ require 'swagger_helper'
 
 RSpec.describe 'Maps Hexagons API', type: :request do
   let(:user) { create(:user) }
-  let(:api_key) { user.api_key }
+  let(:Authorization) { "Bearer #{user.api_key}" }
 
   path '/api/v1/maps/hexagons' do
     get 'Retrieves hexagon grid data for the map' do
+      parameter name: :mask_privacy_zones, in: :query, type: :boolean, required: false,
+                description: 'Leave out data inside the user\'s privacy zones'
       tags 'Maps'
       description 'Returns hexagonal grid data for map visualization. ' \
                   'Supports both authenticated access and public sharing via UUID.'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: false,
-                description: 'API Key (required for authenticated access, omit when using uuid)'
+      security [{ bearer_auth: [] }, {}]
       parameter name: :uuid, in: :query, type: :string, required: false,
-                description: 'Sharing UUID for public access (alternative to api_key)'
+                description: 'Sharing UUID for public access (alternative to bearer authentication)'
       parameter name: :start_date, in: :query, type: :string, required: false,
                 description: 'Start date (ISO 8601 format)'
       parameter name: :end_date, in: :query, type: :string, required: false,
@@ -57,7 +58,7 @@ RSpec.describe 'Maps Hexagons API', type: :request do
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
 
         run_test!
       end
@@ -66,11 +67,12 @@ RSpec.describe 'Maps Hexagons API', type: :request do
 
   path '/api/v1/maps/hexagons/bounds' do
     get 'Retrieves geographic bounds for hexagon data' do
+      parameter name: :mask_privacy_zones, in: :query, type: :boolean, required: false,
+                description: 'Leave out data inside the user\'s privacy zones'
       tags 'Maps'
       description 'Returns the geographic bounding box for the user\'s location data within the specified date range'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: false,
-                description: 'API Key (required for authenticated access)'
+      security [{ bearer_auth: [] }, {}]
       parameter name: :uuid, in: :query, type: :string, required: false,
                 description: 'Sharing UUID for public access'
       parameter name: :start_date, in: :query, type: :string, required: false,
@@ -117,7 +119,7 @@ RSpec.describe 'Maps Hexagons API', type: :request do
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
 
         run_test!
       end
@@ -130,8 +132,7 @@ RSpec.describe 'Maps Hexagons API', type: :request do
       description 'Returns precalculated H3 cell ids covering the user\'s visited locations ' \
                   'within the specified date range, used by the fog of war hexagon rendering mode'
       produces 'application/json'
-      parameter name: :api_key, in: :query, type: :string, required: false,
-                description: 'API Key'
+      security [{ bearer_auth: [] }]
       parameter name: :start_date, in: :query, type: :string, required: true,
                 description: 'Start date (ISO 8601 format)'
       parameter name: :end_date, in: :query, type: :string, required: true,
@@ -167,7 +168,7 @@ RSpec.describe 'Maps Hexagons API', type: :request do
       end
 
       response '401', 'unauthorized' do
-        let(:api_key) { 'invalid' }
+        let(:Authorization) { 'Bearer invalid' }
         let(:start_date) { 1.month.ago.iso8601 }
         let(:end_date) { Time.current.iso8601 }
 

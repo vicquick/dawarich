@@ -5,149 +5,103 @@
 
 import { classifyBasemapUrl } from "maps_maplibre/utils/basemap_url"
 
-// Route fallback matches Map v1's blue; track color matches the backend
-// Tracks::GeojsonSerializer::DEFAULT_COLOR, keep them in sync.
-export const LAYER_COLOR_DEFAULTS = {
-  routeColor: "#0000ff",
-  trackColor: "#6366F1",
-}
+// Every default lives on the server (Users::SafeSettings): the map reads
+// effective values from /api/v1/settings and keeps none of its own.
 
-// hiddenTileCategories / disabledPoiGroups deliberately have no defaults:
-// they enter the cache only via backend sync or an explicit set, so an
-// early save can't wipe the stored values with empty arrays.
-const DEFAULT_SETTINGS = {
-  mapStyle: "light",
-  vectorTilesUrl: null,
-  ...LAYER_COLOR_DEFAULTS,
-  customTheme: {
-    base: "noir",
-    tokens: {
-      bg: "#000000",
-      water: "#0A0A0A",
-      parks: "#111111",
-      buildings: "#141414",
-      railway: "#808080",
-      boundaries: "#4D4D4D",
-      road_motorway: "#FFFFFF",
-      road_primary: "#E0E0E0",
-      road_secondary: "#B0B0B0",
-      road_tertiary: "#808080",
-      road_residential: "#505050",
-      road_default: "#808080",
-    },
-  },
-  // vicquick fork: default view shows saved Places only (tracks/heatmap off) —
-  // a clean Google-Maps-style start; other layers toggle on via the Layers panel.
-  enabledMapLayers: ["Places"],
-  routeOpacity: 0.6,
-  fogOfWarRadius: 50,
-  fogOfWarThreshold: 50,
-  fogOfWarMode: "points",
-  metersBetweenRoutes: 500,
-  minutesBetweenRoutes: 30,
-  pointsRenderingMode: "raw",
-  speedColoredRoutes: false,
-  speedColorScale: "0:#00ff00|15:#00ffff|30:#ff00ff|50:#ffff00|100:#ff3300",
-  globeProjection: false,
-  minMinutesSpentInCity: 60,
-  maxGapMinutesInCity: 120,
-  gpsFilteringEnabled: true,
-  pointDraggingEnabled: false,
-  pointsTiledRendering: false,
-  enabledTransportationModes: [
-    "unknown",
-    "stationary",
-    "walking",
-    "running",
-    "cycling",
-    "driving",
-    "bus",
-    "train",
-    "flying",
-    "boat",
-    "motorcycle",
-  ],
-}
-
-const LAYER_NAME_MAP = {
+export const LAYER_NAME_MAP = {
   Points: "pointsVisible",
-  Routes: "routesVisible",
   Heatmap: "heatmapEnabled",
   Hexagons: "hexagonsEnabled",
   Visits: "visitsEnabled",
   Photos: "photosEnabled",
-  Areas: "areasEnabled",
   Tracks: "tracksEnabled",
   Flights: "flightsEnabled",
   "Fog of War": "fogEnabled",
   "Scratch map": "scratchEnabled",
   "Family Members": "familyEnabled",
   Places: "placesEnabled",
+  "Place boundaries": "placeBoundariesEnabled",
   Anomalies: "anomaliesEnabled",
+  Notes: "notesEnabled",
 }
 
-const BACKEND_SETTINGS_MAP = {
+const BOOLEAN_SETTINGS = [
+  "gpsFilteringEnabled",
+  "gpsAccuracyFilterEnabled",
+  "pointDraggingEnabled",
+  "splitTracksAtMidnight",
+  "globeProjection",
+  "speedColoredRoutes",
+  "liveMapEnabled",
+  "tilesFallback",
+]
+
+const INTEGER_SETTINGS_ON_SAVE = new Set([
+  "fogOfWarRadius",
+  "fogOfWarThreshold",
+  "metersBetweenRoutes",
+  "minutesBetweenRoutes",
+  "minMinutesSpentInCity",
+])
+
+const BOOLEAN_SETTINGS_ON_SAVE = new Set([
+  "globeProjection",
+  "speedColoredRoutes",
+  "liveMapEnabled",
+  "pointDraggingEnabled",
+  "splitTracksAtMidnight",
+])
+
+export const BACKEND_SETTINGS_MAP = {
   mapStyle: "maps_maplibre_style",
   customTheme: "maps_maplibre_custom_theme",
   vectorTilesUrl: "maps_maplibre_tiles_url",
-  routeColor: "route_color",
+  tilesFallback: "maps_maplibre_tiles_fallback",
   trackColor: "track_color",
   enabledMapLayers: "enabled_map_layers",
-  routeOpacity: "route_opacity",
+  placesTagFilters: "places_tag_filters",
   fogOfWarRadius: "fog_of_war_meters",
   fogOfWarThreshold: "fog_of_war_threshold",
   fogOfWarMode: "fog_of_war_mode",
-  metersBetweenRoutes: "meters_between_routes",
-  minutesBetweenRoutes: "minutes_between_routes",
-  pointsRenderingMode: "points_rendering_mode",
+  globeProjection: "globe_projection",
   speedColoredRoutes: "speed_colored_routes",
   speedColorScale: "speed_color_scale",
-  globeProjection: "globe_projection",
+  metersBetweenRoutes: "meters_between_routes",
+  minutesBetweenRoutes: "minutes_between_routes",
+  splitTracksAtMidnight: "split_tracks_at_midnight",
   minMinutesSpentInCity: "min_minutes_spent_in_city",
-  maxGapMinutesInCity: "max_gap_minutes_in_city",
   gpsFilteringEnabled: "gps_filtering_enabled",
+  gpsAccuracyFilterEnabled: "gps_accuracy_filter_enabled",
+  gpsAccuracyThreshold: "gps_accuracy_threshold",
   pointDraggingEnabled: "point_dragging_enabled",
-  pointsTiledRendering: "points_tiled_rendering",
   enabledTransportationModes: "enabled_transportation_modes",
   distance_unit: "distance_unit",
   liveMapEnabled: "live_map_enabled",
 }
 
-// Layers that can only be drawn from the full point set. Heatmap is absent
-// when tiles are requested because it can read the tiled source instead.
-export function bulkPointsRequired(settings = {}) {
-  const tiledRequested = settings.pointsTiledRendering === true
-
-  return (
-    settings.routesVisible !== false ||
-    Boolean(settings.heatmapEnabled && !tiledRequested) ||
-    Boolean(settings.fogEnabled && settings.fogOfWarMode !== "hexagons") ||
-    Boolean(settings.scratchEnabled)
-  )
-}
-
-// Tiles only save anything when nothing else already needs the full set
-export function tiledPointsActive(settings = {}) {
-  return settings.pointsTiledRendering === true && !bulkPointsRequired(settings)
-}
-
+// biome-ignore lint/complexity/noStaticOnlyClass: retain the established public API
 export class SettingsManager {
-  static apiKey = null
+  // Backend calls wait for initialize(): the map page sets it up once the
+  // signed-in user's map is on screen.
+  static initialized = false
   static cachedSettings = null
+  // False until settings load from the server; saving is refused meanwhile so
+  // a partial snapshot can never overwrite the stored settings.
+  static loaded = false
   static saveQueue = Promise.resolve()
 
   /**
-   * Initialize settings manager with API key
-   * @param {string} apiKey - User's API key for backend requests
+   * Initialize settings manager. Requests authenticate with the browser's
+   * sign-in session.
    */
-  static initialize(apiKey) {
-    SettingsManager.apiKey = apiKey
+  static initialize() {
+    SettingsManager.initialized = true
     SettingsManager.cachedSettings = null
+    SettingsManager.loaded = false
   }
 
   /**
-   * Get all settings from cache or defaults
-   * Converts enabled_map_layers array to individual boolean flags
+   * Get the loaded settings; empty until they load from the server
    * @returns {Object} Settings object
    */
   static getSettings() {
@@ -155,11 +109,7 @@ export class SettingsManager {
       return { ...SettingsManager.cachedSettings }
     }
 
-    const expandedSettings =
-      SettingsManager._expandLayerSettings(DEFAULT_SETTINGS)
-    SettingsManager.cachedSettings = expandedSettings
-
-    return { ...expandedSettings }
+    return SettingsManager._expandLayerSettings({})
   }
 
   /**
@@ -168,10 +118,21 @@ export class SettingsManager {
    * @returns {Object} Settings with individual layer booleans
    */
   static _expandLayerSettings(settings) {
-    const enabledLayers = settings.enabledMapLayers || []
+    const enabledLayers = [...(settings.enabledMapLayers || [])]
+    if (enabledLayers.includes("Routes") && !enabledLayers.includes("Tracks")) {
+      enabledLayers.push("Tracks")
+    }
+    if (enabledLayers.includes("Areas")) {
+      enabledLayers.push("Places", "Place boundaries")
+    }
+    settings.enabledMapLayers = [
+      ...new Set(
+        enabledLayers.filter((name) => name !== "Routes" && name !== "Areas"),
+      ),
+    ]
 
     Object.entries(LAYER_NAME_MAP).forEach(([layerName, settingKey]) => {
-      settings[settingKey] = enabledLayers.includes(layerName)
+      settings[settingKey] = settings.enabledMapLayers.includes(layerName)
     })
 
     return settings
@@ -194,32 +155,19 @@ export class SettingsManager {
     return enabledLayers
   }
 
-  static _parseIntOr(value, fallback) {
-    const parsed = parseInt(value, 10)
-    return Number.isNaN(parsed) ? fallback : parsed
-  }
-
-  static _parseFloatOr(value, fallback) {
-    const parsed = parseFloat(value)
-    return Number.isNaN(parsed) ? fallback : parsed
-  }
-
   /**
    * Load settings from backend API
-   * @returns {Promise<Object>} Settings object from backend
+   * @returns {Promise<Object|null>} Settings, or null when loading failed
    */
   static async loadFromBackend() {
-    if (!SettingsManager.apiKey) {
-      console.warn("[Settings] API key not set, cannot load from backend")
+    if (!SettingsManager.initialized) {
+      console.warn("[Settings] Not initialized, cannot load from backend")
       return null
     }
 
     try {
       const response = await fetch("/api/v1/settings", {
-        headers: {
-          Authorization: `Bearer ${SettingsManager.apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers: SettingsManager._headers(),
       })
 
       if (!response.ok) {
@@ -227,94 +175,60 @@ export class SettingsManager {
       }
 
       const data = await response.json()
-      const backendSettings = data.settings
-
-      const frontendSettings = {}
-      Object.entries(BACKEND_SETTINGS_MAP).forEach(
-        ([frontendKey, backendKey]) => {
-          if (backendKey in backendSettings) {
-            let value = backendSettings[backendKey]
-
-            if (frontendKey === "routeOpacity") {
-              value = SettingsManager._parseFloatOr(
-                value,
-                DEFAULT_SETTINGS.routeOpacity,
-              )
-            } else if (frontendKey === "fogOfWarRadius") {
-              value = SettingsManager._parseIntOr(
-                value,
-                DEFAULT_SETTINGS.fogOfWarRadius,
-              )
-            } else if (frontendKey === "fogOfWarThreshold") {
-              value = SettingsManager._parseIntOr(
-                value,
-                DEFAULT_SETTINGS.fogOfWarThreshold,
-              )
-            } else if (frontendKey === "metersBetweenRoutes") {
-              value = SettingsManager._parseIntOr(
-                value,
-                DEFAULT_SETTINGS.metersBetweenRoutes,
-              )
-            } else if (frontendKey === "minutesBetweenRoutes") {
-              value = SettingsManager._parseIntOr(
-                value,
-                DEFAULT_SETTINGS.minutesBetweenRoutes,
-              )
-            } else if (frontendKey === "minMinutesSpentInCity") {
-              value = SettingsManager._parseIntOr(
-                value,
-                DEFAULT_SETTINGS.minMinutesSpentInCity,
-              )
-            } else if (frontendKey === "maxGapMinutesInCity") {
-              value = SettingsManager._parseIntOr(
-                value,
-                DEFAULT_SETTINGS.maxGapMinutesInCity,
-              )
-            } else if (frontendKey === "gpsFilteringEnabled") {
-              value = value === true || value === "true"
-            } else if (frontendKey === "pointDraggingEnabled") {
-              value = value === true || value === "true"
-            } else if (frontendKey === "pointsTiledRendering") {
-              value = value === true || value === "true"
-            } else if (frontendKey === "speedColoredRoutes") {
-              value = value === true || value === "true"
-            } else if (frontendKey === "globeProjection") {
-              value = value === true || value === "true"
-            } else if (frontendKey === "liveMapEnabled") {
-              value = value === true || value === "true"
-            }
-
-            frontendSettings[frontendKey] = value
-          }
-        },
-      )
-
-      const mergedSettings = { ...DEFAULT_SETTINGS, ...frontendSettings }
-
-      if (backendSettings.enabled_map_layers) {
-        mergedSettings.enabledMapLayers = backendSettings.enabled_map_layers
-      }
-
-      // Extract map customization from nested maps settings
-      if (backendSettings.maps?.hidden_tile_categories) {
-        mergedSettings.hiddenTileCategories =
-          backendSettings.maps.hidden_tile_categories
-      }
-      if (backendSettings.maps?.disabled_poi_groups) {
-        mergedSettings.disabledPoiGroups =
-          backendSettings.maps.disabled_poi_groups
-      }
-
-      const expandedSettings =
-        SettingsManager._expandLayerSettings(mergedSettings)
-
-      SettingsManager.cachedSettings = expandedSettings
-
-      return expandedSettings
+      return SettingsManager._applyBackendSettings(data.settings)
     } catch (error) {
       console.error("[Settings] Failed to load from backend:", error)
       return null
     }
+  }
+
+  // Same as utils/api_headers, inlined: spec/regressions harnesses load this
+  // file without its imports.
+  static _headers() {
+    return {
+      "Content-Type": "application/json",
+      "X-CSRF-Token":
+        globalThis.document?.querySelector('meta[name="csrf-token"]')
+          ?.content ?? "",
+    }
+  }
+
+  /**
+   * Map the server's effective settings to frontend keys and cache them
+   * @param {Object} backendSettings - `settings` from the settings API
+   * @returns {Object} Expanded frontend settings
+   */
+  static _applyBackendSettings(backendSettings) {
+    const frontendSettings = {}
+    Object.entries(BACKEND_SETTINGS_MAP).forEach(
+      ([frontendKey, backendKey]) => {
+        if (!(backendKey in backendSettings)) return
+
+        let value = backendSettings[backendKey]
+        if (BOOLEAN_SETTINGS.includes(frontendKey)) {
+          value = value === true || value === "true"
+        }
+        frontendSettings[frontendKey] = value
+      },
+    )
+
+    // Extract map customization from nested maps settings
+    if (backendSettings.maps?.hidden_tile_categories) {
+      frontendSettings.hiddenTileCategories =
+        backendSettings.maps.hidden_tile_categories
+    }
+    if (backendSettings.maps?.disabled_poi_groups) {
+      frontendSettings.disabledPoiGroups =
+        backendSettings.maps.disabled_poi_groups
+    }
+
+    const expandedSettings =
+      SettingsManager._expandLayerSettings(frontendSettings)
+
+    SettingsManager.updateCache(expandedSettings)
+    SettingsManager.loaded = true
+
+    return SettingsManager.cachedSettings
   }
 
   /**
@@ -322,7 +236,12 @@ export class SettingsManager {
    * @param {Object} settings - Settings object
    */
   static updateCache(settings) {
-    SettingsManager.cachedSettings = { ...settings }
+    // In place: controllers hold on to the object sync() returned.
+    if (SettingsManager.cachedSettings) {
+      Object.assign(SettingsManager.cachedSettings, settings)
+    } else {
+      SettingsManager.cachedSettings = { ...settings }
+    }
   }
 
   /**
@@ -331,57 +250,25 @@ export class SettingsManager {
    * @returns {Promise<Object|null>} API response data or null on failure
    */
   static async saveToBackend(settings) {
-    if (!SettingsManager.apiKey) {
-      console.warn("[Settings] API key not set, cannot save to backend")
+    if (!SettingsManager.initialized) {
+      console.warn("[Settings] Not initialized, cannot save to backend")
+      return null
+    }
+    if (!SettingsManager.loaded) {
+      console.warn("[Settings] Settings not loaded, refusing to save")
       return null
     }
 
-    // Serialize saves: every PATCH carries the FULL settings payload, so two
-    // overlapping requests can finish out of order and the earlier state wins
-    // — rapid toggling left a layer re-enabled server-side (observed: Tracks
-    // resurrected on every reload after switching all layers off quickly).
-    // Chaining on the previous save guarantees last-toggle-wins.
-    const run = () => SettingsManager._saveToBackendNow(settings)
-    const chained = (SettingsManager._savePromise || Promise.resolve()).then(
-      run,
-      run,
-    )
-    SettingsManager._savePromise = chained.catch(() => null)
-    return chained
-  }
-
-  static async _saveToBackendNow(settings) {
     try {
-      const enabledMapLayers = SettingsManager._collapseLayerSettings(settings)
-
       const backendSettings = {}
       Object.entries(BACKEND_SETTINGS_MAP).forEach(
         ([frontendKey, backendKey]) => {
-          if (frontendKey === "enabledMapLayers") {
-            backendSettings[backendKey] = enabledMapLayers
-          } else if (frontendKey in settings) {
+          if (frontendKey in settings) {
             let value = settings[frontendKey]
 
-            if (frontendKey === "routeOpacity") {
-              value = parseFloat(value).toString()
-            } else if (
-              frontendKey === "fogOfWarRadius" ||
-              frontendKey === "fogOfWarThreshold" ||
-              frontendKey === "metersBetweenRoutes" ||
-              frontendKey === "minutesBetweenRoutes" ||
-              frontendKey === "minMinutesSpentInCity" ||
-              frontendKey === "maxGapMinutesInCity"
-            ) {
+            if (INTEGER_SETTINGS_ON_SAVE.has(frontendKey)) {
               value = parseInt(value, 10).toString()
-            } else if (frontendKey === "speedColoredRoutes") {
-              value = Boolean(value)
-            } else if (frontendKey === "globeProjection") {
-              value = Boolean(value)
-            } else if (frontendKey === "liveMapEnabled") {
-              value = Boolean(value)
-            } else if (frontendKey === "pointDraggingEnabled") {
-              value = Boolean(value)
-            } else if (frontendKey === "pointsTiledRendering") {
+            } else if (BOOLEAN_SETTINGS_ON_SAVE.has(frontendKey)) {
               value = Boolean(value)
             }
 
@@ -393,7 +280,6 @@ export class SettingsManager {
       // distance_unit, tile categories, and POI groups live inside the
       // nested `maps` hash on the backend, the API merges it so the V1
       // keys managed by the settings page survive.
-      // biome-ignore lint/performance/noDelete: key must be absent, not undefined
       delete backendSettings.distance_unit
       const mapsPayload = {}
       if (settings.distance_unit != null) {
@@ -411,20 +297,11 @@ export class SettingsManager {
 
       const response = await fetch("/api/v1/settings", {
         method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${SettingsManager.apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers: SettingsManager._headers(),
         body: JSON.stringify({ settings: backendSettings }),
       })
 
-      const data = await response.json()
-
-      if (!response.ok) {
-        return data
-      }
-
-      return data
+      return await response.json()
     } catch (error) {
       console.error("[Settings] Failed to save to backend:", error)
       return null
@@ -468,40 +345,59 @@ export class SettingsManager {
 
     SettingsManager.updateCache(settings)
 
+    // Send only what changed: a full snapshot would re-store every default
+    // and carry data rules such as transportation modes into each toggle.
+    const changes = { ...updates }
+    if (isLayerSetting) changes.enabledMapLayers = settings.enabledMapLayers
+
     const previousSave = SettingsManager.saveQueue.catch(() => null)
-    const save = previousSave.then(() =>
-      SettingsManager.saveToBackend(settings),
-    )
+    const save = previousSave.then(() => SettingsManager.saveToBackend(changes))
     SettingsManager.saveQueue = save
 
     return await save
   }
 
   /**
-   * Reset to defaults
+   * Restore appearance settings to the server defaults
+   * @param {string[]|null} keys - Backend keys to reset; all appearance settings when omitted
+   * @returns {Promise<Object|null>} Settings after the reset, or null on failure
    */
-  static async resetToDefaults() {
-    try {
-      SettingsManager.cachedSettings = null
+  static async resetToDefaults(keys = null) {
+    if (!SettingsManager.initialized) return null
 
-      if (SettingsManager.apiKey) {
-        await SettingsManager.saveToBackend(DEFAULT_SETTINGS)
+    const query = keys
+      ? `?${keys.map((key) => `keys[]=${encodeURIComponent(key)}`).join("&")}`
+      : ""
+    const previousSave = SettingsManager.saveQueue.catch(() => null)
+    const reset = previousSave.then(async () => {
+      const response = await fetch(`/api/v1/settings/appearance${query}`, {
+        method: "DELETE",
+        headers: SettingsManager._headers(),
+      })
+      if (!response.ok) {
+        throw new Error(`Failed to reset settings: ${response.status}`)
       }
+      const data = await response.json()
+      return SettingsManager._applyBackendSettings(data.settings)
+    })
+    SettingsManager.saveQueue = reset
+
+    try {
+      return await reset
     } catch (error) {
-      console.error("Failed to reset settings:", error)
+      console.error("[Settings] Failed to reset settings:", error)
+      return null
     }
   }
 
   /**
    * Sync settings: load from backend
    * Call this on app initialization
-   * @returns {Promise<Object>} Settings from backend
+   * @returns {Promise<Object>} Settings from backend, empty when loading failed
    */
   static async sync() {
-    const backendSettings = await SettingsManager.loadFromBackend()
-    if (backendSettings) {
-      return backendSettings
-    }
-    return SettingsManager.getSettings()
+    return (
+      (await SettingsManager.loadFromBackend()) || SettingsManager.getSettings()
+    )
   }
 }

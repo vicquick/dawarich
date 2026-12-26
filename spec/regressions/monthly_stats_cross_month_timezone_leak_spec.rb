@@ -59,10 +59,8 @@ RSpec.describe 'Monthly stats bucketing for points near month boundary in non-UT
     let(:tz) { 'Europe/Berlin' }
     let(:user) { create(:user, settings: { 'timezone' => tz }) }
 
-    # Straddle the 01:00 UTC spring-forward, but stay inside the 30-minute
-    # minutes_between_routes window: upstream's DailyDistanceQuery now splits
-    # routes on that gap, so points further apart contribute no distance at all
-    # and this example could no longer tell correct bucketing from none.
+    # 20 minutes apart, straddling the 01:00 UTC spring-forward: a wider gap
+    # than minutes_between_routes would be two routes and carry no distance.
     let!(:before_dst) { create_point(user, 13.4, 52.5, Time.utc(2026, 3, 29, 0, 50, 0)) }
     let!(:after_dst) { create_point(user, 13.41, 52.51, Time.utc(2026, 3, 29, 1, 10, 0)) }
 
@@ -145,7 +143,7 @@ RSpec.describe 'Monthly stats bucketing for points near month boundary in non-UT
   context 'toponyms do not leak adjacent-month cities' do
     let(:tz) { 'Europe/Berlin' }
     let(:user) do
-      create(:user, settings: { 'timezone' => tz, 'min_minutes_spent_in_city' => 1, 'max_gap_minutes_in_city' => 120 })
+      create(:user, settings: { 'timezone' => tz, 'min_minutes_spent_in_city' => 1 })
     end
     let(:germany) { create(:country, name: 'Germany', iso_a2: 'DE', iso_a3: 'DEU') }
     let(:france) { create(:country, name: 'France', iso_a2: 'FR', iso_a3: 'FRA') }
@@ -224,7 +222,7 @@ RSpec.describe 'Monthly stats bucketing for points near month boundary in non-UT
   context 'toponyms when a city visit straddles local midnight at month boundary' do
     let(:tz) { 'Europe/Berlin' }
     let(:user) do
-      create(:user, settings: { 'timezone' => tz, 'min_minutes_spent_in_city' => 60, 'max_gap_minutes_in_city' => 120 })
+      create(:user, settings: { 'timezone' => tz, 'min_minutes_spent_in_city' => 60 })
     end
     let(:germany) { create(:country, name: 'Germany', iso_a2: 'DE', iso_a3: 'DEU') }
 
@@ -266,7 +264,7 @@ RSpec.describe 'Monthly stats bucketing for points near month boundary in non-UT
 
     it 'includes the UTC-Feb point in March bounds when local time is March 1' do
       stat = create(:stat, user: user, year: 2026, month: 3)
-      bounds = stat.calculate_data_bounds
+      bounds = stat.calculate_data_bounds(privacy_zone_masker: Maps::PrivacyZoneMasker.none)
 
       expect(bounds[:point_count]).to eq(2)
       expect(bounds[:min_lat]).to eq(52.5)

@@ -4,7 +4,7 @@ require 'rails_helper'
 
 RSpec.describe LocationSearch::PointFinder do
   let(:user) { create(:user) }
-  let(:service) { described_class.new(user, search_params) }
+  let(:service) { described_class.new(user, search_params, privacy_zone_masker: Maps::PrivacyZoneMasker.none) }
   let(:search_params) { { latitude: 52.5200, longitude: 13.4050 } }
 
   describe '#call' do
@@ -69,6 +69,26 @@ RSpec.describe LocationSearch::PointFinder do
             .with(user, anything, anything, 150, anything)
 
           service.call
+        end
+      end
+
+      context 'with address metadata' do
+        let(:search_params) do
+          {
+            latitude: 52.5200,
+            longitude: 13.4050,
+            place_name: 'Kaufland Mitte',
+            address: 'Alexanderplatz 1, Berlin'
+          }
+        end
+
+        it 'includes the selected address in the result' do
+          result = service.call
+
+          expect(result[:locations].first).to include(
+            place_name: 'Kaufland Mitte',
+            address: 'Alexanderplatz 1, Berlin'
+          )
         end
       end
 

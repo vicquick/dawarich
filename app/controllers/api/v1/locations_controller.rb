@@ -6,7 +6,8 @@ class Api::V1::LocationsController < ApiController
 
   def index
     if coordinate_search?
-      search_results = LocationSearch::PointFinder.new(current_api_user, search_params).call
+      search_results = LocationSearch::PointFinder.new(current_api_user, search_params,
+                                                       privacy_zone_masker: map_read_masker).call
 
       render json: Api::LocationSearchResultSerializer.new(search_results).call
     else
@@ -22,7 +23,7 @@ class Api::V1::LocationsController < ApiController
 
   def suggestions
     if search_query.present? && search_query.length >= 2
-      suggestions = LocationSearch::GeocodingService.new(search_query, near: search_near).search
+      suggestions = LocationSearch::GeocodingService.new(search_query, user: current_api_user, near: search_near).search
 
       # Format suggestions for the frontend
       formatted_suggestions = suggestions.map do |suggestion|
@@ -62,7 +63,9 @@ class Api::V1::LocationsController < ApiController
       limit: params[:limit]&.to_i || 50,
       date_from: parse_date(params[:date_from]),
       date_to: parse_date(params[:date_to]),
-      radius_override: params[:radius_override]&.to_i
+      radius_override: params[:radius_override]&.to_i,
+      place_name: params[:name],
+      address: params[:address]
     }
   end
 

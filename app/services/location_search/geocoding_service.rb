@@ -9,8 +9,9 @@ module LocationSearch
     BIAS_SCALE = 0.5
 
     # near: [lat, lon] to rank results around, e.g. what the map shows
-    def initialize(query, near: nil)
+    def initialize(query, user:, near: nil)
       @query = query
+      @user = user
       @near = near
     end
 
@@ -24,7 +25,7 @@ module LocationSearch
     end
 
     def provider_name
-      Geocoder.config.lookup.to_s.capitalize
+      Geocoding::Config.for(@user).provider_display_name
     end
 
     private
@@ -32,7 +33,9 @@ module LocationSearch
     attr_reader :query, :near
 
     def perform_geocoding_search(query)
-      results = Geocoder.search(query, **search_options)
+      results = Geocoding::Search.call(user: @user, query: query, **search_options,
+                                       max_wait: Geocoding::RateLimiter::MAX_INTERACTIVE_WAIT,
+                                       fallback_to_default: true)
       return [] if results.blank?
 
       normalize_geocoding_results(results)

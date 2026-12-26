@@ -4,10 +4,10 @@ module Timeline
   # Aggregates month-level activity for the calendar rail in the unified timeline.
   #
   # Produces a 6x7 grid of day cells with tracked activity (visits + tracks) grouped
-  # in the user's timezone. Weeks start on Monday (European convention).
+  # in the user's timezone. Weeks start on the user's first day of week.
   #
-  # Visit duration is stored in MINUTES; track duration is stored in SECONDS.
-  # `tracked_seconds` normalizes both into seconds for intensity bucketing.
+  # `tracked_seconds` is the time covered by visits and tracks together, for intensity
+  # bucketing; a minute both of them cover counts once.
   class MonthSummary
     HEAT_BUCKETS = 5
     CACHE_TTL = 5.minutes
@@ -35,9 +35,29 @@ module Timeline
 
     def self.cache_key_for(user, date)
       d = normalize_month(date)
-      tz = user.safe_settings.timezone.presence || 'UTC'
+      tz = user.timezone_or_utc
       plan_segment = user.plan_restricted? ? 'lite' : 'pro'
-      ['timeline_month_summary', user.id, d.strftime('%Y-%m'), tz, plan_segment, 'v3']
+      ['timeline_month_summary', user.id, d.strftime('%Y-%m'), tz, plan_segment, 'v5']
+    end
+
+    # First days of the months a visit spans in the given timezone; a visit
+    # past midnight shows up in every one of them.
+    def self.months_spanning(from, to, timezone)
+      month = from.in_time_zone(timezone).to_date.beginning_of_month
+      last = (to || from).in_time_zone(timezone).to_date.beginning_of_month
+      months = []
+      while month <= last
+        months << month
+        month = month.next_month
+      end
+      months
+    end
+
+    # Forgets the cached calendar of every month the [from, to] spans touch.
+    def self.expire(user, spans)
+      timezone = user.timezone_or_utc
+      spans.select(&:first).flat_map { |from, to| months_spanning(from, to, timezone) }
+           .uniq.each { |month| Rails.cache.delete(cache_key_for(user, month)) }
     end
 
     def self.normalize_month(date)
@@ -54,9 +74,11 @@ module Timeline
     end
 
     def call
-      Rails.cache.fetch(self.class.cache_key_for(@user, @month_start), expires_in: CACHE_TTL) do
+      summary = Rails.cache.fetch(self.class.cache_key_for(@user, @month_start), expires_in: CACHE_TTL) do
         build_summary
       end
+
+      summary.merge(weeks: weeks(summary[:days]))
     end
 
     private
@@ -66,7 +88,6 @@ module Timeline
         month: @month_start.strftime('%Y-%m'),
         tz: tz,
         days: day_data,
-        weeks: weeks,
         status_counts: status_counts
       }
     end
@@ -75,15 +96,14 @@ module Timeline
     # FILTER pills under the calendar so they reflect "this month" rather
     # than the user's lifetime totals.
     def status_counts
-      @status_counts ||= @user.scoped_visits
-                              .where(started_at: month_range)
-                              .group(:status)
-                              .count
-                              .transform_keys { |k| visit_status_label(k) }
+      @status_counts ||= overlapping_visits
+                         .group(:status)
+                         .count
+                         .transform_keys { |k| visit_status_label(k) }
     end
 
     def tz
-      @tz ||= @user.safe_settings.timezone.presence || 'UTC'
+      @tz ||= @user.timezone_or_utc
     end
 
     def month_range
@@ -100,14 +120,9 @@ module Timeline
           result[date_str]["#{status}_count".to_sym] += count if result[date_str].key?("#{status}_count".to_sym)
         end
 
-        visit_minutes.each do |date_str, minutes|
+        tracked_seconds.each do |date_str, seconds|
           result[date_str] ||= default_day
-          result[date_str][:tracked_seconds] += (minutes.to_i * 60)
-        end
-
-        track_seconds.each do |date_str, seconds|
-          result[date_str] ||= default_day
-          result[date_str][:tracked_seconds] += seconds.to_i
+          result[date_str][:tracked_seconds] = seconds.round
         end
 
         # Track count is independent of duration — a track with NULL duration
@@ -140,44 +155,38 @@ module Timeline
       }
     end
 
+    # A visit that runs past midnight counts on every day it covers, as in the day view.
     def visit_rows
-      @visit_rows ||= @user.scoped_visits
-                           .where(started_at: month_range)
-                           .group(date_sql_expr('visits.started_at'))
-                           .group(:status)
-                           .count
-                           .transform_keys { |(date, status_int)| [date.to_s, visit_status_label(status_int)] }
+      @visit_rows ||= visits.each_with_object(Hash.new(0)) do |visit, rows|
+        TrackDayShares.shares_between(visit.started_at, visit.ended_at, tz).each_key do |day|
+          rows[[day.to_s, visit.status]] += 1
+        end
+      end
     end
 
-    def visit_minutes
-      @visit_minutes ||= @user.scoped_visits
-                              .where(started_at: month_range)
-                              .group(date_sql_expr('visits.started_at'))
-                              .sum(:duration)
-                              .transform_keys(&:to_s)
+    def tracked_seconds
+      spans = visits.map { |visit| [visit.started_at, visit.ended_at] } +
+              tracks.map { |track| [track.start_at, track.end_at] }
+
+      TimeSpans.merge(spans).each_with_object(Hash.new(0.0)) do |(from, to), seconds|
+        TrackDayShares.shares_between(from, to, tz).each { |day, share| seconds[day.to_s] += (to - from) * share }
+      end
     end
 
-    def track_seconds
-      @track_seconds ||= track_day_attributions[:seconds]
+    def visits
+      @visits ||= overlapping_visits.select(:id, :started_at, :ended_at, :status).to_a
+    end
+
+    def overlapping_visits
+      @user.scoped_visits.overlapping(month_range.first, month_range.last)
     end
 
     def track_count
-      @track_count ||= track_day_attributions[:count]
+      tracks.map { |track| track.start_at.in_time_zone(tz).to_date.to_s }.tally
     end
 
-    def track_day_attributions
-      @track_day_attributions ||= begin
-        seconds = Hash.new(0.0)
-        count = Hash.new(0)
-        overlapping_tracks.find_each do |track|
-          start_day = track.start_at.in_time_zone(tz).to_date.to_s
-          count[start_day] += 1
-          TrackDayShares.shares_for(track, tz).each do |day, fraction|
-            seconds[day.to_s] += track.duration.to_f * fraction
-          end
-        end
-        { seconds: seconds, count: count }
-      end
+    def tracks
+      @tracks ||= overlapping_tracks.select(:id, :start_at, :end_at).to_a
     end
 
     def overlapping_tracks
@@ -198,22 +207,17 @@ module Timeline
       Visit.statuses.key(status) || status.to_s
     end
 
-    def date_sql_expr(column)
-      quoted_tz = ActiveRecord::Base.connection.quote(tz)
-      Arel.sql("DATE(#{column} AT TIME ZONE 'UTC' AT TIME ZONE #{quoted_tz})")
-    end
-
     def date_sql_expr_epoch(column)
       quoted_tz = ActiveRecord::Base.connection.quote(tz)
       Arel.sql("DATE(TO_TIMESTAMP(#{column}) AT TIME ZONE #{quoted_tz})")
     end
 
-    def weeks
-      grid_start = @month_start.beginning_of_week(:monday)
+    def weeks(days)
+      grid_start = @month_start.beginning_of_week(@user.safe_settings.date_time_preferences.week_start_symbol)
       grid_end = grid_start + (6 * 7) - 1
       dates = (grid_start..grid_end).to_a
 
-      cells = dates.map { |d| build_cell(d) }
+      cells = dates.map { |d| build_cell(d, days) }
 
       # Heat is graded relative to the busiest day IN THIS MONTH so every
       # month renders with full color range. Days outside the month aren't
@@ -227,9 +231,9 @@ module Timeline
       cells.each_slice(7).to_a
     end
 
-    def build_cell(date)
+    def build_cell(date, days)
       key = date.strftime('%Y-%m-%d')
-      data = day_data[key] || default_day
+      data = days[key] || default_day
 
       {
         date: key,
@@ -263,10 +267,8 @@ module Timeline
     end
 
     def disabled_cell?(date)
-      return false unless @user.plan_restricted?
-
-      cutoff = @user.data_window_start.to_date
-      date < cutoff
+      cutoff = @user.data_window_start&.to_date
+      cutoff.present? && date < cutoff
     end
   end
 end

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Import < ApplicationRecord
+  ELEMENT_COUNT_KEYS = %w[waypoints_seen trackpoints_seen route_points_seen].freeze
+
   belongs_to :user
   has_many :points, dependent: :destroy
   has_many :extracted_visits, class_name: 'Visit', dependent: :nullify
@@ -8,6 +10,7 @@ class Import < ApplicationRecord
   has_many :extracted_tracks, class_name: 'Track', dependent: :nullify
 
   has_one_attached :file
+  has_one_attached :prepared_download
 
   # Flag to skip background processing during user data import
   attr_accessor :skip_background_processing
@@ -30,7 +33,8 @@ class Import < ApplicationRecord
     google_semantic_history: 0, owntracks: 1, google_records: 2,
     google_phone_takeout: 3, gpx: 4, immich_api: 5, geojson: 6, photoprism_api: 7,
     user_data_archive: 8, kml: 9,
-    csv: 10, tcx: 11, fit: 12, polarsteps: 13, google_photos: 14
+    csv: 10, tcx: 11, fit: 12, polarsteps: 13, google_photos: 14,
+    mobile_photo_library: 15, swarm: 16
   }, allow_nil: true
 
   enum :additional_data_extraction_status, {
@@ -42,8 +46,38 @@ class Import < ApplicationRecord
     unsupported: 5
   }, prefix: :additional_data_extraction
 
+  after_update_commit :enqueue_reverse_geocoding, if: -> { saved_change_to_status? && completed? }
   after_commit :enqueue_additional_data_extraction, on: :update,
                if: :should_enqueue_additional_data_extraction?
+
+  # Bulk writes bypass the association counter. Older completed imports
+  # can therefore have zero (or negative) points_count despite stored rows.
+  # Resolve mismatches in one query per page, including after point deletion.
+  def self.load_stored_counts(records)
+    mismatches = records.select { |record| record.completed? && record.points_count != record.processed }
+    return if mismatches.empty?
+
+    counts = Point.where(import_id: mismatches.map(&:id)).group(:import_id).count
+    mismatches.each { |record| record.stored_count = counts.fetch(record.id, 0) }
+  end
+
+  attr_writer :stored_count
+
+  def stored_count
+    @stored_count || processed
+  end
+
+  def refresh_points_count!
+    count = points.count
+    update_columns(processed: count, points_count: count)
+  end
+
+  def self.unique_name(original_name)
+    return original_name unless exists?(name: original_name)
+
+    extension = File.extname(original_name)
+    "#{File.basename(original_name, extension)}_#{Time.current.strftime('%Y%m%d_%H%M%S')}#{extension}"
+  end
 
   def process!
     if user_data_archive?
@@ -57,12 +91,8 @@ class Import < ApplicationRecord
     Users::ImportDataJob.perform_later(id)
   end
 
-  def reverse_geocoded_points_count
-    points.reverse_geocoded.count
-  end
-
   def years_and_months_tracked
-    quoted_tz = ActiveRecord::Base.connection.quote(Time.zone.tzinfo.identifier)
+    quoted_tz = ActiveRecord::Base.connection.quote(user.timezone_iana)
     points
       .select(Arel.sql(
                 "DISTINCT EXTRACT(YEAR FROM TO_TIMESTAMP(timestamp) AT TIME ZONE #{quoted_tz})::integer AS year, \
@@ -83,8 +113,63 @@ class Import < ApplicationRecord
     EnhancedImport::Translator.supported?(source)
   end
 
+  def additional_data_extraction_unavailable?
+    !additional_data_extraction_supported?
+  end
+
+  def gpx_without_waypoints?
+    return false unless gpx?
+
+    counts = raw_data || {}
+    return false unless ELEMENT_COUNT_KEYS.any? { |key| counts.key?(key) }
+
+    counts['waypoints_seen'].to_i.zero?
+  end
+
+  def resolved_additional_data_extraction_status
+    return 'not_attempted' if additional_data_extraction_unsupported? && additional_data_extraction_supported?
+
+    additional_data_extraction_status
+  end
+
   def extraction_counts
     additional_data_extraction.fetch('counts', {}).transform_keys(&:to_sym)
+  end
+
+  # Portable identity shared by source files and source-scoped export metadata.
+  def backup_reference
+    as_json(only: %w[name source]).merge('created_at' => created_at.iso8601(6))
+  end
+
+  CSV_BATCH_ERROR = 'CSV batch processing failed'
+
+  def csv_batch_error?
+    failed? && csv? && error_message == CSV_BATCH_ERROR
+  end
+
+  def partial_import?
+    csv_batch_error? && processed.to_i.positive?
+  end
+
+  def failure_key
+    error_message.to_s.match?(/detect.*format|unsupported|parse|json/i) ? 'format_error' : 'failed_reason'
+  end
+
+  def failure_summary
+    if csv_batch_error?
+      batches = has_attribute?(:failed_batches) ? self[:failed_batches] : raw_data&.fetch('failed_batches', nil)
+      return I18n.t('ux_p2.import.csv_batch_error', saved: processed.to_i, batches:)
+    end
+
+    I18n.t("ux_p2.import.#{failure_key}")
+  end
+
+  # The list has no reference beside it, so a generic failure points to the
+  # import page instead; a format error reads the same everywhere.
+  def failure_summary_in_list
+    return failure_summary if csv_batch_error?
+
+    I18n.t("ux_p2.import.#{failure_key == 'failed_reason' ? 'failed_reason_in_list' : failure_key}")
   end
 
   def extraction_error_message
@@ -108,10 +193,6 @@ class Import < ApplicationRecord
     Time.zone.parse(started_at.to_s) <= EXTRACTION_STALE_AFTER.ago
   rescue ArgumentError, TypeError
     false
-  end
-
-  def trust_source_for_extraction?
-    additional_data_extraction.dig('options', 'trust_source') != false
   end
 
   # Two rapid submissions both pass the extraction policy before either
@@ -177,10 +258,21 @@ class Import < ApplicationRecord
     end
   end
 
+  def enqueue_reverse_geocoding
+    return if skip_background_processing || user_data_archive?
+    return unless DawarichSettings.store_geodata?
+
+    Points::BackfillReverseGeocodingJob.perform_later(import_id: id)
+  rescue StandardError => e
+    # The nightly sweep will pick these points up even if Redis is unavailable.
+    ExceptionReporter.call(e, 'Could not schedule reverse geocoding for a completed import')
+  end
+
   def should_enqueue_additional_data_extraction?
     return false unless saved_change_to_status? && completed?
     return false unless additional_data_extraction_supported?
     return false unless additional_data_extraction_not_attempted?
+    return false if gpx_without_waypoints?
 
     true
   end

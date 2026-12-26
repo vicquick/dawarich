@@ -3,6 +3,11 @@
 class Tracks::GeojsonSerializer
   DEFAULT_COLOR = '#6366F1'
 
+  # vicquick fork: from which matching confidence the line snapped to real
+  # streets is drawn. Shared with Tracks::VectorTileQuery.
+  MIN_CONFIDENCE_LIVE = 0.7
+  MIN_CONFIDENCE_IMPORTED = 0.4
+
   # Emoji mapping for transportation modes (for debug visualization)
   MODE_EMOJIS = {
     'walking' => '🚶',
@@ -74,7 +79,8 @@ class Tracks::GeojsonSerializer
       matched: matched_path_for(track).present?,
       # Source attribution: absent import_id = live Dawarich tracking; an id
       # points at the imported file (GPX etc.). Drives the track-source filter.
-      import_id: (track.import_id if track.respond_to?(:import_id))
+      import_id: (track.import_id if track.respond_to?(:import_id)),
+      revision: track.lock_version
     }
   end
 
@@ -124,6 +130,7 @@ class Tracks::GeojsonSerializer
 
   def segment_identity(segment)
     {
+      id: segment.id,
       mode: segment.transportation_mode,
       emoji: emoji_for_mode(segment.transportation_mode),
       color: color_for_mode(segment.transportation_mode),
@@ -224,7 +231,7 @@ class Tracks::GeojsonSerializer
     # match (the raw recording is real data). Imported tracks swap in at much
     # lower confidence — Takeout "originals" are Google's own straight-line
     # interpolations, so nearly any street-following match is an improvement.
-    threshold = track.try(:import_id) ? 0.4 : 0.7
+    threshold = track.try(:import_id) ? MIN_CONFIDENCE_IMPORTED : MIN_CONFIDENCE_LIVE
     return nil if track.matched_confidence.to_f < threshold
 
     track.matched_path
