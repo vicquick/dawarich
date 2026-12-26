@@ -1015,6 +1015,14 @@
   display: none;
 }
 
+/* vicquick fork: "Tracks by source" belongs to the Tracks tile. */
+[data-tab-content="layers"]:has(
+    [data-maps--maplibre-target="tracksToggle"]:not(:checked)
+  )
+  [data-layer-options="tracks"] {
+  display: none;
+}
+
 [data-tab-content="layers"]:has(
     [data-maps--maplibre-target="fogToggle"]:not(:checked)
   )
