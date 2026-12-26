@@ -55,12 +55,15 @@ export class LoadingBadge {
     const text = this.textElement
     if (!text) return
 
-    const parts = Object.entries(counts || {}).map(([source, count]) =>
-      translate(`loading_sources.${source}`, {
-        count,
-        formatted_count: formatNumber(count),
-      }),
-    )
+    // Until a source has answered, 0 means "not known yet", not "none".
+    const parts = Object.entries(counts || {})
+      .filter(([, count]) => isComplete || count > 0)
+      .map(([source, count]) =>
+        translate(`loading_sources.${source}`, {
+          count,
+          formatted_count: formatNumber(count),
+        }),
+      )
 
     const { settings, familyManager } = this.controller
     if (settings?.familyEnabled && counts?.family === undefined) {
