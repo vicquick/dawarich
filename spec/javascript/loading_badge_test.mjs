@@ -50,12 +50,23 @@ test("a source that finishes marks the badge complete and hides it", (t) => {
 
   loading.start("points")
   assert.equal(badge.classList.contains("visible"), true)
-  assert.equal(text.textContent, "loading_sources.points")
+  assert.equal(text.textContent, "common.loading")
 
   loading.finish("points", 12)
+  assert.equal(text.textContent, "loading_sources.points")
   assert.equal(badge.classList.contains("complete"), true)
   timers.tick(1200)
   assert.equal(badge.classList.contains("visible"), false)
+})
+
+test("a source without an answer yet is not reported as zero", () => {
+  const { loading, text } = badgeHarness()
+
+  loading.update({ counts: { visits: 4, places: 0 } })
+  assert.equal(text.textContent, "loading_sources.visits")
+
+  loading.finish("places", 0)
+  assert.equal(text.textContent, "loading_sources.places")
 })
 
 test("a badge no source completed is dismissed after a short delay", (t) => {
