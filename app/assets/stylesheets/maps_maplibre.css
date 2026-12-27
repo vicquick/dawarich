@@ -629,6 +629,16 @@ html.dark .map-html-label {
   bottom: 40px;
 }
 
+/* vicquick fork: open, it leaves the corners to the zoom controls and the
+   Layers button. */
+@media (min-width: 769px) {
+  .replay-dock:has(.replay-panel:not(.hidden)) {
+    left: calc(var(--replay-dock-panel) + 68px);
+    right: 68px;
+    width: min(900px, calc(100% - var(--replay-dock-panel) - 136px));
+  }
+}
+
 /* The demo data notice sits at the bottom of the page; stay clear of it. */
 body:has(#demo-data-banner) .replay-dock {
   bottom: 60px;

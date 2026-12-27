@@ -503,6 +503,15 @@
      so the two never overlap on narrow screens. */
   .map-button-cluster {
     top: 4.75rem;
+    max-height: calc(100% - 4.75rem - 12px);
+  }
+}
+
+/* vicquick fork: on short screens (a phone held sideways) the column reaches
+   the zoom controls below it; they move beside it. */
+@media (max-height: 640px) {
+  .maps-maplibre-container .maplibregl-ctrl-bottom-left {
+    left: 58px;
   }
 }
 

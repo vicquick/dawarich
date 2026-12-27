@@ -104,7 +104,9 @@
   :root {
     --dw-info: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v2h-2zm0 4h2v6h-2z'/%3E%3C/svg%3E");
   }
-  .layers-control { position: absolute; right: 0.75rem; bottom: 7.5rem; z-index: 556; }
+  /* In the corner, right on top of the credits chip (2rem high, 10px off the
+     edges) and flush with it. */
+  .layers-control { position: absolute; right: 10px; bottom: calc(2rem + 20px); z-index: 556; }
   /* Trigger button — rounded square, like Google's layer chip. */
   .layers-button {
     width: 2.8rem; height: 2.8rem; border-radius: 0.85rem;
@@ -132,8 +134,8 @@
   /* Holds the full layer list now, so it scrolls inside the viewport instead
      of running off the top of the screen. */
   .layers-panel {
-    /* 4rem page header, 11.1rem below the panel, 1rem air above. */
-    max-height: min(72vh, 40rem, calc(100dvh - 16.1rem));
+    /* 4rem page header, 6.85rem below the panel, 1rem air above. */
+    max-height: min(72vh, 40rem, calc(100dvh - 11.85rem));
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -355,6 +357,8 @@
     .layers-panel {
       top: 0; bottom: auto; left: 3.4rem; right: auto;
       width: min(calc(100vw - 4.6rem), 22rem);
+      /* Opens downwards here: 4rem page header, 4.75rem above, 1rem air below. */
+      max-height: min(72vh, 40rem, calc(100dvh - 9.75rem));
       transform-origin: top left; transform: translateY(-8px) scale(.96);
       /* Same card recipe as the button cluster — translucent base + blur. */
       background: oklch(var(--b1) / 0.95);

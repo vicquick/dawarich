@@ -49,3 +49,20 @@ test("the loading badge keeps to the bottom edge, so it is never stretched", () 
   assert.equal(declarations(map, ".map-progress-badge", "bottom").length, 1)
   assert.deepEqual(declarations(map, ".map-progress-badge", "top"), [])
 })
+
+test("the Layers button sits right on top of the credits chip", () => {
+  const view = readFileSync(
+    new URL(
+      "../../app/views/map/maplibre/_layers_control.html.erb",
+      import.meta.url,
+    ),
+    "utf8",
+  )
+  const sheet = postcss.parse(view.match(/<style>([\s\S]*)<\/style>/)[1])
+
+  assert.equal(
+    declarations(sheet, ".layers-control", "bottom")[0],
+    "calc(2rem + 20px)",
+  )
+  assert.equal(declarations(sheet, ".layers-control", "right")[0], "10px")
+})
