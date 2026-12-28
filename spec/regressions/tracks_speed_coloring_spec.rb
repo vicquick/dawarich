@@ -29,6 +29,7 @@ RSpec.describe 'Tracks honor the saved speed coloring preference', type: :reques
         'app/javascript/maps_maplibre/layers/base_layer.js',
         'app/javascript/maps_maplibre/utils/tile_freshness.js',
         'app/javascript/maps_maplibre/utils/settings_manager.js',
+        'app/javascript/maps_maplibre/utils/track_source_filter.js',
         'app/javascript/maps_maplibre/layers/tracks_mvt_layer.js',
         'app/javascript/controllers/maps/maplibre/layer_events.js',
         'app/javascript/controllers/maps/maplibre/layer_manager.js'
